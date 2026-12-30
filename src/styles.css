@@ -31,3 +31,24 @@ html{overflow-x:clip;scroll-behavior:smooth}body{overflow-x:clip}.shell{min-heig
 
 /* Backup restore controls */
 .backup-actions{display:flex;align-items:center;gap:9px;flex-wrap:wrap}.backup-import{position:relative;display:inline-flex;align-items:center;justify-content:center;cursor:pointer;min-height:38px}.backup-import input{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer}
+
+/* Employee directory and role reference */
+.section-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.role-notice{display:flex;align-items:flex-start;gap:10px;padding:13px 15px;margin-bottom:14px;border:1px solid #f0dfc4;background:#fff9ef;border-radius:10px;color:#87652e;font-size:11px;line-height:1.8}
+.role-notice svg{flex:0 0 auto;margin-top:2px}
+.role-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin-bottom:14px}
+.role-grid article{background:#fff;border:1px solid var(--line);border-radius:12px;padding:14px}
+.role-grid b{font-size:12px;color:#25252a}
+.role-grid p{font-size:10px;line-height:1.8;color:#888;margin:6px 0 0}
+.role-pill{display:inline-flex;border-radius:20px;padding:5px 9px;background:#f5f5f7;color:#555;font-size:10px;white-space:nowrap}
+@media(max-width:900px){.role-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:700px){.section-actions{width:100%}.section-actions>*{flex:1}.role-grid{gap:8px}.role-grid article{padding:11px}}
+@media(max-width:380px){.role-grid{grid-template-columns:1fr}}
+@media print{
+  body *{visibility:hidden!important}
+  .appointment-print-area,.appointment-print-area *{visibility:visible!important}
+  .appointment-print-area{position:absolute!important;inset:0 auto auto 0!important;width:100%!important;border:0!important;padding:0!important;overflow:visible!important}
+  .appointment-print-area table{min-width:0!important;width:100%!important}
+  .appointment-print-area th,.appointment-print-area td{font-size:9pt!important;padding:7px!important}
+  .appointment-print-area .appointment-actions{display:none!important}
+}
