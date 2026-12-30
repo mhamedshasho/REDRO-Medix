@@ -180,3 +180,7 @@ html{overflow-x:clip;scroll-behavior:smooth}body{overflow-x:clip}.shell{min-heig
   .finance-report-print th,.finance-report-print td{border:1px solid #bbb!important;padding:7px!important;color:#111!important;background:#fff!important}
   .finance-report-print button{display:none!important}
 }
+
+/* Invoice and partial-payment form */
+.invoice-form-note{grid-column:1/-1;margin:0;padding:11px 13px;border:1px solid #f0dfc8;border-radius:9px;background:#fff8ef;color:#805522;font-size:12px;line-height:1.7}
+@media print{.invoice-form-note{display:none}}
