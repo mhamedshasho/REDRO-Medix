@@ -163,3 +163,20 @@ html{overflow-x:clip;scroll-behavior:smooth}body{overflow-x:clip}.shell{min-heig
 .activity-kind{width:max-content;padding:3px 7px;border-radius:5px;background:#f1f1f4;color:#555;font-size:10px}
 .activity-appointment{background:#edf3ff;color:#315b9d}.activity-transaction{background:#eaf6ef;color:#267346}.activity-document{background:#f3efff;color:#6848a0}.activity-visit{background:#fff3e8;color:#9a5b25}
 @media(max-width:520px){.patient-activity{padding:11px}.patient-activity-item{gap:7px;flex-wrap:wrap}.patient-activity-item time{margin-inline-start:auto}.patient-activity-summary{gap:5px}.patient-activity-summary>div{padding:9px 4px}.patient-activity-summary b{font-size:17px}}
+
+/* Finance ledger search and print layout */
+.finance-list-tools{display:flex;align-items:center;gap:10px;margin:14px 0}
+.finance-search{flex:1;min-width:180px}
+.finance-list-tools>button{display:inline-flex;align-items:center;gap:7px;white-space:nowrap}
+@media(max-width:560px){.finance-list-tools{align-items:stretch;flex-direction:column}.finance-search{width:100%}.finance-list-tools>button{justify-content:center;min-height:40px}}
+@media print{
+  @page{size:A4 landscape;margin:12mm}
+  body *{visibility:hidden!important}
+  .finance-report-print,.finance-report-print *{visibility:visible!important}
+  .finance-report-print{position:absolute!important;inset:0 auto auto 0!important;width:100%!important;direction:rtl!important}
+  .finance-report-print .report-caption{font-size:12px;margin:0 0 10px}
+  .finance-report-print .panel{border:0!important;box-shadow:none!important;padding:0!important;overflow:visible!important}
+  .finance-report-print table{width:100%!important;border-collapse:collapse!important;font-size:10px!important}
+  .finance-report-print th,.finance-report-print td{border:1px solid #bbb!important;padding:7px!important;color:#111!important;background:#fff!important}
+  .finance-report-print button{display:none!important}
+}
