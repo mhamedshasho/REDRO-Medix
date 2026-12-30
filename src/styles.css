@@ -184,3 +184,9 @@ html{overflow-x:clip;scroll-behavior:smooth}body{overflow-x:clip}.shell{min-heig
 /* Invoice and partial-payment form */
 .invoice-form-note{grid-column:1/-1;margin:0;padding:11px 13px;border:1px solid #f0dfc8;border-radius:9px;background:#fff8ef;color:#805522;font-size:12px;line-height:1.7}
 @media print{.invoice-form-note{display:none}}
+
+.receipt-payment-summary{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:12px}
+.receipt-payment-summary>div{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:11px;background:#f7f8fa;border-radius:8px;font-size:11px}
+.receipt-payment-summary span{color:#777}.receipt-payment-summary b{font-size:12px;color:#164f87}
+@media(max-width:380px){.receipt-payment-summary{grid-template-columns:1fr}}
+@media print{.receipt-payment-summary{break-inside:avoid}}
