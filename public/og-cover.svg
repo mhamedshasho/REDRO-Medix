@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630">
+<rect width="1200" height="630" fill="#17171b"/>
+<rect x="72" y="72" width="1056" height="486" rx="34" fill="#202025" stroke="#38383f" stroke-width="2"/>
+<rect x="122" y="132" width="112" height="112" rx="28" fill="#d7192d"/>
+<text x="178" y="211" font-family="Arial,sans-serif" font-size="78" font-weight="800" text-anchor="middle" fill="#fff">R</text>
+<text x="122" y="340" font-family="Arial,sans-serif" font-size="72" font-weight="800" fill="#fff">REDRO <tspan fill="#e84a5a">MEDIX</tspan></text>
+<text x="124" y="410" font-family="Arial,sans-serif" font-size="30" fill="#c7c7ce">Clinic management workspace</text>
+<rect x="124" y="458" width="240" height="8" rx="4" fill="#d7192d"/>
+</svg>
