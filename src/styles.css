@@ -137,3 +137,11 @@ html{overflow-x:clip;scroll-behavior:smooth}body{overflow-x:clip}.shell{min-heig
  .appointment-print-heading span,.appointment-print-heading small{font-size:9pt;color:#555}
  .appointment-print-heading h2{font-size:15pt;margin:0;white-space:nowrap}
 }
+
+/* Dashboard appointment status summary */
+.appointment-mini-stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:12px 0 18px}
+.appointment-mini-stats>div{display:grid;gap:5px;padding:12px 9px;border:1px solid #ededf0;border-radius:10px;background:#fafafd;text-align:center}
+.appointment-mini-stats b{font-size:20px;color:#29292f;font-variant-numeric:tabular-nums}
+.appointment-mini-stats span{font-size:10px;color:#888}
+.quick-actions-title{padding-top:12px;border-top:1px solid #eee}
+@media(max-width:420px){.appointment-mini-stats{gap:5px}.appointment-mini-stats>div{padding:10px 5px}.appointment-mini-stats b{font-size:17px}}
