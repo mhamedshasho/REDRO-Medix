@@ -145,3 +145,21 @@ html{overflow-x:clip;scroll-behavior:smooth}body{overflow-x:clip}.shell{min-heig
 .appointment-mini-stats span{font-size:10px;color:#888}
 .quick-actions-title{padding-top:12px;border-top:1px solid #eee}
 @media(max-width:420px){.appointment-mini-stats{gap:5px}.appointment-mini-stats>div{padding:10px 5px}.appointment-mini-stats b{font-size:17px}}
+
+/* Patient profile: unified local activity timeline */
+.patient-activity{margin:20px 0;padding:16px;border:1px solid #ececf0;border-radius:14px;background:#fcfcfd}
+.patient-activity-summary{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:9px;margin:12px 0}
+.patient-activity-summary>div{display:grid;gap:4px;padding:12px;border:1px solid #ededf0;border-radius:10px;background:#fff;text-align:center}
+.patient-activity-summary b{font-size:20px;color:#25252b;font-variant-numeric:tabular-nums}
+.patient-activity-summary span{font-size:11px;color:#85858e}
+.patient-activity-actions{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}
+.patient-activity-actions .table-action{display:inline-flex;align-items:center;gap:6px}
+.patient-activity-list{display:grid;gap:8px}
+.patient-activity-item{display:flex;align-items:center;gap:12px;justify-content:space-between;padding:11px 12px;background:#fff;border:1px solid #eeeef1;border-radius:10px}
+.patient-activity-item>div{display:grid;gap:4px;min-width:0;flex:1}
+.patient-activity-item>div>b{font-size:13px;overflow-wrap:anywhere}
+.patient-activity-item>div>small{font-size:11px;color:#85858e}
+.patient-activity-item time{font-size:11px;color:#777;white-space:nowrap}
+.activity-kind{width:max-content;padding:3px 7px;border-radius:5px;background:#f1f1f4;color:#555;font-size:10px}
+.activity-appointment{background:#edf3ff;color:#315b9d}.activity-transaction{background:#eaf6ef;color:#267346}.activity-document{background:#f3efff;color:#6848a0}.activity-visit{background:#fff3e8;color:#9a5b25}
+@media(max-width:520px){.patient-activity{padding:11px}.patient-activity-item{gap:7px;flex-wrap:wrap}.patient-activity-item time{margin-inline-start:auto}.patient-activity-summary{gap:5px}.patient-activity-summary>div{padding:9px 4px}.patient-activity-summary b{font-size:17px}}
