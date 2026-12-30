@@ -117,3 +117,7 @@ html{overflow-x:clip;scroll-behavior:smooth}body{overflow-x:clip}.shell{min-heig
 .appointment-count{margin-inline-start:auto;color:#888;font-size:11px;padding:0 4px 10px;white-space:nowrap}
 @media(max-width:600px){.appointment-filters{align-items:stretch;gap:9px}.appointment-filters label{flex:1 1 100%;min-width:0}.appointment-filters>.table-action{flex:1;justify-content:center}.appointment-count{margin-inline-start:0;width:100%;padding:5px 0 0}}
 @media print{.appointment-filters,.section-actions,.sidebar,header{display:none!important}.appointment-print-area{box-shadow:none!important;border:0!important}.appointment-print-area table{width:100%;font-size:11px}.appointment-print-area th,.appointment-print-area td{padding:8px!important}.appointment-actions select,.appointment-actions button{display:none!important}}
+
+.employee-actions{display:flex;align-items:center;gap:7px;flex-wrap:wrap}
+.danger-action{color:#b42335!important;border-color:#f1d2d7!important}
+@media(max-width:560px){.employee-actions{min-width:128px}.employee-actions .table-action{padding:7px 9px;font-size:10px}}
