@@ -88,3 +88,23 @@ html{overflow-x:clip;scroll-behavior:smooth}body{overflow-x:clip}.shell{min-heig
  .sidebar.collapsed .side-foot,.sidebar.collapsed .clinic,.sidebar.collapsed .nav-title{display:none}
 }
 @media(prefers-reduced-motion:reduce){.sidebar,.sidebar nav button,.stat,.panel,.quick{transition:none!important}}
+
+/* Six-month financial comparison */
+.finance-trend{padding:18px;margin:14px 0;overflow:hidden}
+.finance-trend-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.finance-trend-head h3{margin:0;font-size:14px}
+.finance-trend-head p{margin:5px 0 0;color:#888;font-size:10px}
+.finance-legend{display:flex;align-items:center;gap:13px;flex-wrap:wrap}
+.finance-legend span{display:inline-flex;align-items:center;gap:6px;color:#777;font-size:10px}
+.finance-legend i{width:8px;height:8px;border-radius:50%;display:inline-block}
+.income-dot{background:#c92539}.expense-dot{background:#9da3ad}
+.finance-bars{height:190px;display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:12px;align-items:end;padding:18px 4px 0}
+.finance-month{height:100%;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;gap:8px;min-width:0}
+.finance-bar-pair{height:100%;width:100%;display:flex;align-items:flex-end;justify-content:center;gap:6px;border-bottom:1px solid #eee;padding:0 3px}
+.finance-bar{position:relative;width:min(26px,34%);min-height:2px;border-radius:6px 6px 2px 2px;transition:height .35s ease;cursor:default}
+.income-bar{background:#c92539}.expense-bar{background:#9da3ad}
+.finance-bar span{position:absolute;bottom:calc(100% + 5px);left:50%;transform:translateX(-50%);font-size:8px;color:#777;white-space:nowrap;opacity:0;pointer-events:none}
+.finance-bar:hover span{opacity:1}
+.finance-month>small{font-size:10px;color:#777}
+@media(max-width:520px){.finance-trend{padding:13px}.finance-bars{height:160px;gap:5px}.finance-bar-pair{gap:4px}.finance-bar{width:30%}.finance-bar span{font-size:7px}}
+@media(prefers-reduced-motion:reduce){.finance-bar{transition:none}}
