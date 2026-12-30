@@ -108,3 +108,12 @@ html{overflow-x:clip;scroll-behavior:smooth}body{overflow-x:clip}.shell{min-heig
 .finance-month>small{font-size:10px;color:#777}
 @media(max-width:520px){.finance-trend{padding:13px}.finance-bars{height:160px;gap:5px}.finance-bar-pair{gap:4px}.finance-bar{width:30%}.finance-bar span{font-size:7px}}
 @media(prefers-reduced-motion:reduce){.finance-bar{transition:none}}
+
+
+/* Appointment filtering and export tools */
+.appointment-filters{display:flex;align-items:end;gap:12px;flex-wrap:wrap;margin:14px 0;padding:15px}
+.appointment-filters label{display:grid;gap:6px;color:#666;font-size:11px;min-width:170px}
+.appointment-filters input,.appointment-filters select{height:39px;border:1px solid #e6e6e8;border-radius:10px;background:#fff;padding:0 10px;color:#28282b;font:inherit;min-width:0}
+.appointment-count{margin-inline-start:auto;color:#888;font-size:11px;padding:0 4px 10px;white-space:nowrap}
+@media(max-width:600px){.appointment-filters{align-items:stretch;gap:9px}.appointment-filters label{flex:1 1 100%;min-width:0}.appointment-filters>.table-action{flex:1;justify-content:center}.appointment-count{margin-inline-start:0;width:100%;padding:5px 0 0}}
+@media print{.appointment-filters,.section-actions,.sidebar,header{display:none!important}.appointment-print-area{box-shadow:none!important;border:0!important}.appointment-print-area table{width:100%;font-size:11px}.appointment-print-area th,.appointment-print-area td{padding:8px!important}.appointment-actions select,.appointment-actions button{display:none!important}}
