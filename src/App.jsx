@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import { Activity, CalendarDays, Users, Wallet, Plus, Search, ShieldCheck, X, Stethoscope, FileText, Eye, Save, PanelLeftClose, PanelLeftOpen } from 'lucide-react'
+import { Activity, CalendarDays, Users, Wallet, Plus, Search, ShieldCheck, X, Stethoscope, FileText, Eye, Save, PanelLeftClose, PanelLeftOpen, Printer } from 'lucide-react'
 
 const today = () => { const date = new Date(); const offset = date.getTimezoneOffset(); return new Date(date.getTime() - offset * 60000).toISOString().slice(0, 10) }
 const money = value => new Intl.NumberFormat('ar-SY').format(Number(value || 0)) + ' ل.س'
