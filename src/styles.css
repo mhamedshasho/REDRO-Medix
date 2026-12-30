@@ -121,3 +121,9 @@ html{overflow-x:clip;scroll-behavior:smooth}body{overflow-x:clip}.shell{min-heig
 .employee-actions{display:flex;align-items:center;gap:7px;flex-wrap:wrap}
 .danger-action{color:#b42335!important;border-color:#f1d2d7!important}
 @media(max-width:560px){.employee-actions{min-width:128px}.employee-actions .table-action{padding:7px 9px;font-size:10px}}
+
+/* Employee directory filters */
+.employee-search{display:flex;gap:10px;align-items:center;margin:0 0 14px;padding:0 12px}
+.employee-search input{min-width:0;flex:1}
+.employee-search select{height:38px;min-width:145px;border:1px solid #e5e5e9;border-radius:8px;background:#fff;padding:0 9px;color:#555;font:inherit;font-size:11px}
+@media(max-width:560px){.employee-search{flex-wrap:wrap;padding:8px 10px}.employee-search input{flex:1 1 calc(100% - 35px)}.employee-search select{width:100%;min-width:0}}
