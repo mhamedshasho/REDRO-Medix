@@ -273,10 +273,18 @@ function runDatabaseSmokeTest() {
 
 ipcMain.handle('auth:status', event => {
   assertTrustedFrame(event)
+  const session = authenticatedSenders.get(event.sender.id)
+  if (session && session.role !== 'owner') {
+    const account = database.prepare('SELECT active, employee_id, role FROM employee_accounts WHERE id = ?').get(session.userId)
+    const employee = account ? employeeCollection().find(item => String(item.id) === String(account.employee_id)) : null
+    if (!account || !account.active || !employee || employee.status === 'غير نشط' || employeeRoleToAccountRole(employee.role) !== session.role || account.role !== session.role) {
+      authenticatedSenders.delete(event.sender.id)
+    }
+  }
   return ({
-  configured: database.prepare('SELECT COUNT(*) AS count FROM local_users').get().count > 0,
-  authenticated: authenticatedSenders.has(event.sender.id),
-  ...(authenticatedSenders.get(event.sender.id) || {})
+    configured: database.prepare('SELECT COUNT(*) AS count FROM local_users').get().count > 0,
+    authenticated: authenticatedSenders.has(event.sender.id),
+    ...(authenticatedSenders.get(event.sender.id) || {})
   })
 })
 ipcMain.handle('auth:setup', (event, credentials) => {
