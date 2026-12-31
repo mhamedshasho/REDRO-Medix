@@ -19,5 +19,6 @@ contextBridge.exposeInMainWorld('medixDB', {
   bulkAdd: (table, records) => invoke('db:bulk-add', table, records),
   clear: table => invoke('db:clear', table),
   replaceAll: payload => invoke('db:replace-all', payload),
-  exportAll: () => invoke('db:export-all')
+  exportAll: () => invoke('db:export-all'),
+  audit: limit => invoke('db:audit', limit)
 })
