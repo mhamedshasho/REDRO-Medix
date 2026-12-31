@@ -7,6 +7,7 @@ contextBridge.exposeInMainWorld('medixDB', {
   authSetup: credentials => invoke('auth:setup', credentials),
   authLogin: credentials => invoke('auth:login', credentials),
   authLogout: () => invoke('auth:logout'),
+  authChangePassword: credentials => invoke('auth:change-password', credentials),
   storageGetAll: () => invoke('storage:get-all'),
   storageSetMany: entries => invoke('storage:set-many', entries),
   storageReplaceAll: entries => invoke('storage:replace-all', entries),
