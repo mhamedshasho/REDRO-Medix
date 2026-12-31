@@ -5,6 +5,7 @@ const invoke = (channel, ...args) => ipcRenderer.invoke(channel, ...args)
 contextBridge.exposeInMainWorld('medixDB', {
   storageGetAll: () => invoke('storage:get-all'),
   storageSetMany: entries => invoke('storage:set-many', entries),
+  storageReplaceAll: entries => invoke('storage:replace-all', entries),
   storageRemove: key => invoke('storage:remove', key),
   storageClear: () => invoke('storage:clear'),
   count: table => invoke('db:count', table),
