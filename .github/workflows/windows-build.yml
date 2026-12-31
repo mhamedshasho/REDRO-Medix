@@ -36,6 +36,9 @@ jobs:
           node --check electron/main.cjs
           node --check electron/preload.cjs
 
+      - name: Test notification scheduling
+        run: npm run test:notifications
+
       - name: Build Windows installer
         run: npm run build && npx electron-builder --win nsis --x64 --publish never
         env:
