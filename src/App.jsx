@@ -154,6 +154,12 @@ function MedixApp({ role = 'owner' }) {
   const [search, setSearch] = useState('')
   const [modal, setModal] = useState('')
   const [notice, setNotice] = useState('')
+  const noticeTimerRef = useRef(null)
+  const [notificationSettings, setNotificationSettings] = useState(() => {
+    try { return { appointments: true, ...(JSON.parse(localStorage.getItem('redro-medix-notification-settings') || '{}')) } }
+    catch { return { appointments: true } }
+  })
+  const [notificationPermission, setNotificationPermission] = useState(() => typeof Notification === 'undefined' ? 'unsupported' : Notification.permission)
   const [selectedPatient, setSelectedPatient] = useState(null)
   const [receipt, setReceipt] = useState(null)
   const [reportPeriod, setReportPeriod] = useState('month')
@@ -242,7 +248,54 @@ function MedixApp({ role = 'owner' }) {
     const max = Math.max(1, ...months.flatMap(item => [item.income, item.expenses]))
     return months.map(item => ({ ...item, incomeHeight: item.income / max * 100, expenseHeight: item.expenses / max * 100 }))
   }, [transactions])
-  const notify = text => { setNotice(text); setTimeout(() => setNotice(''), 2600) }
+  const notify = text => {
+    setNotice(text)
+    if (noticeTimerRef.current) clearTimeout(noticeTimerRef.current)
+    noticeTimerRef.current = setTimeout(() => { setNotice(''); noticeTimerRef.current = null }, 3200)
+  }
+  useEffect(() => () => { if (noticeTimerRef.current) clearTimeout(noticeTimerRef.current) }, [])
+  const updateNotificationSettings = patch => {
+    setNotificationSettings(current => {
+      const next = { ...current, ...patch }
+      localStorage.setItem('redro-medix-notification-settings', JSON.stringify(next))
+      return next
+    })
+  }
+  const requestNotificationPermission = async () => {
+    if (typeof Notification === 'undefined') { notify('إشعارات النظام غير مدعومة في هذا التشغيل'); return }
+    try {
+      const permission = await Notification.requestPermission()
+      setNotificationPermission(permission)
+      notify(permission === 'granted' ? 'تم تفعيل إشعارات النظام' : permission === 'denied' ? 'تم رفض الإشعارات من إعدادات النظام' : 'لم يتم منح إذن الإشعارات')
+    } catch (error) { console.error('Notification permission request failed:', error); notify('تعذر طلب إذن الإشعارات') }
+  }
+  const sendTestNotification = () => {
+    if (typeof Notification === 'undefined' || Notification.permission !== 'granted') { notify('فعّل إذن إشعارات النظام أولاً'); return }
+    try { const item = new Notification('REDRO Medix', { body: 'الإشعارات تعمل بشكل صحيح على هذا الجهاز.', tag: 'redro-medix-test' }); item.onclick = () => window.focus(); notify('تم إرسال إشعار تجريبي') }
+    catch (error) { console.error('Test notification failed:', error); notify('تعذر إرسال الإشعار التجريبي') }
+  }
+  useEffect(() => {
+    if (!notificationSettings.appointments || typeof Notification === 'undefined' || Notification.permission !== 'granted') return
+    const checkAppointments = () => {
+      const now = Date.now()
+      for (const appointment of appointments) {
+        if (!appointment?.id || !appointment.date || !appointment.time || ['ملغي', 'مكتمل'].includes(appointment.status)) continue
+        const scheduledAt = new Date(`${appointment.date}T${appointment.time.length === 5 ? appointment.time : appointment.time.slice(0, 5)}:00`).getTime()
+        const remaining = scheduledAt - now
+        if (!Number.isFinite(scheduledAt) || remaining < 0 || remaining > 30 * 60 * 1000) continue
+        const key = `redro-medix-reminder-${appointment.id}-${appointment.date}-${appointment.time}`
+        if (sessionStorage.getItem(key)) continue
+        try {
+          const reminder = new Notification('REDRO Medix — تذكير موعد', { body: `لديك موعد قريب عند ${appointment.time}.`, tag: key })
+          reminder.onclick = () => { window.focus(); setTab('appointments') }
+          sessionStorage.setItem(key, 'sent')
+        } catch (error) { console.error('Appointment notification failed:', error) }
+      }
+    }
+    checkAppointments()
+    const timer = setInterval(checkAppointments, 30000)
+    return () => clearInterval(timer)
+  }, [appointments, notificationSettings.appointments])
   const add = event => {
     event.preventDefault()
     const data = Object.fromEntries(new FormData(event.currentTarget))
@@ -434,7 +487,7 @@ function MedixApp({ role = 'owner' }) {
         {settingsSection==='keys'&&<div className="settings-panel"><div className="settings-section-head"><h3>مفاتيح API</h3><p>لا توجد تكاملات خادمية مفعّلة في هذه النسخة.</p></div><span className="status-pill neutral">لا توجد مفاتيح</span></div>}
         <div className="settings-danger"><div><h3>منطقة خطرة</h3><p>إزالة بيانات REDRO Medix المحلية من هذا المتصفح إجراء لا يمكن التراجع عنه.</p></div><button type="button" className="danger-button" onClick={async()=>{if(window.confirm('سيتم حذف بيانات REDRO Medix المحلية من هذا الجهاز. هل تريد المتابعة؟')){try{if(window.medixDB)await window.medixDB.storageClear();['redro-medix-patients','redro-medix-appointments','redro-medix-transactions','redro-medix-documents','redro-medix-employees','redro-medix-clinic'].forEach(key=>localStorage.removeItem(key));window.location.reload()}catch(error){console.error('SQLite clear failed:',error);notify('تعذر حذف البيانات من قاعدة البيانات المحلية')}}}}>حذف البيانات المحلية</button></div>
       </div></div>}
-      {settingsTab==='notifications'&&<div className="settings-cards">{[['تذكيرات المواعيد','إعدادات عرض تذكيرات المواعيد','مفعّل'],['تنبيهات المبالغ المتبقية','إظهار تنبيه عند وجود رصيد مستحق','متاح محلياً'],['تنبيهات النسخ الاحتياطي','تذكير بتصدير نسخة احتياطية','يدوي']].filter(x=>(x[0]+' '+x[1]).includes(settingsSearch)).map(([title,desc,status])=><div className="settings-card"><div><h3>{title}</h3><p>{desc}</p><span className="status-pill neutral">{status}</span></div><button className="table-action" type="button" onClick={()=>notify('تم حفظ تفضيل العرض محلياً')}>حفظ</button></div>)}</div>}
+      {settingsTab==='notifications'&&<div className="settings-cards"><div className="settings-card"><div><h3>تذكيرات المواعيد</h3><p>إشعار قبل الموعد خلال 30 دقيقة، ما دام التطبيق مفتوحاً وإذن إشعارات النظام مفعّلاً.</p><span className="status-pill neutral">{notificationSettings.appointments?'مفعّل':'متوقف'}</span></div><button className="table-action" type="button" onClick={()=>updateNotificationSettings({appointments:!notificationSettings.appointments})}>{notificationSettings.appointments?'إيقاف':'تفعيل'}</button></div><div className="settings-card"><div><h3>إذن إشعارات النظام</h3><p>{notificationPermission==='granted'?'تم السماح بإشعارات النظام.':notificationPermission==='denied'?'الإذن مرفوض؛ غيّره من إعدادات النظام.':notificationPermission==='unsupported'?'هذا التشغيل لا يدعم إشعارات النظام.':'لم يتم طلب الإذن بعد.'}</p><span className="status-pill neutral">{notificationPermission==='granted'?'مسموح':notificationPermission==='denied'?'مرفوض':notificationPermission==='unsupported'?'غير مدعوم':'غير محدد'}</span></div><button className="table-action" type="button" onClick={requestNotificationPermission} disabled={notificationPermission==='unsupported'||notificationPermission==='granted'}>طلب الإذن</button></div><div className="settings-card"><div><h3>اختبار الإشعارات</h3><p>أرسل إشعاراً تجريبياً إلى نظام التشغيل للتحقق من ظهوره.</p></div><button className="table-action" type="button" onClick={sendTestNotification}>إرسال إشعار تجريبي</button></div><p className="settings-notice-note">التذكيرات تعمل محلياً أثناء تشغيل REDRO Medix فقط. لا توجد خدمة تعمل في الخلفية بعد إغلاق التطبيق.</p></div>}
       {settingsTab==='integrations'&&<div className="settings-cards">{[['الخادم','لا يوجد خادم متصل حالياً.'],['التخزين السحابي','البيانات محفوظة في المتصفح فقط.'],['واجهات API','التكاملات غير مفعّلة في هذه النسخة.']].filter(x=>(x[0]+' '+x[1]).includes(settingsSearch)).map(([title,desc])=><div className="settings-card"><div><h3>{title}</h3><p>{desc}</p><span className="status-pill neutral">غير متصل</span></div><button className="table-action" type="button" disabled>غير متاح</button></div>)}</div>}
       {settingsTab==='audit'&&<div className="settings-panel"><div className="settings-section-head"><h3>سجل النشاط</h3><p>آخر 100 عملية تغيير أو استيراد أو تصدير مسجلة محلياً على هذا الجهاز.</p></div>{auditLoading?<div className="settings-empty">جارٍ تحميل سجل النشاط…</div>:auditLogs.length===0?<div className="settings-empty"><FileText size={24}/><b>لا توجد أحداث مسجلة بعد</b><span>ستظهر هنا عمليات تعديل البيانات والنسخ الاحتياطي.</span></div>:<div className="audit-list">{auditLogs.map(item=><article className="audit-row" key={item.id}><div className="audit-mark"><FileText size={16}/></div><div className="audit-copy"><b>{item.summary}</b><span>{item.actorUsername ? item.actorUsername + ' · ' : ''}{item.entity} · {item.action}{item.entityId ? ' · #' + item.entityId : ''}</span></div><time>{new Date(item.createdAt).toLocaleString('ar-SY')}</time></article>)}</div>}</div>}
       <div className="settings-mobile-signout"><button type="button" onClick={()=>{setTab('overview');notify('تمت العودة إلى الرئيسية')}}>العودة إلى الرئيسية</button></div>
