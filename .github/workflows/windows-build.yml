@@ -37,7 +37,7 @@ jobs:
           node --check electron/preload.cjs
 
       - name: Build Windows installer
-        run: npm run dist
+        run: npm run build && npx electron-builder --win nsis --x64 --publish never
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: "false"
 
