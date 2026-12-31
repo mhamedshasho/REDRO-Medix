@@ -244,8 +244,9 @@ ipcMain.handle('auth:login', (event, credentials) => {
   const password = String(credentials?.password || '')
   if (username.length > 32 || password.length > 128) throw new Error('Invalid username or password')
   const user = database.prepare('SELECT id, username, password_hash, password_salt, role FROM local_users WHERE username = ? COLLATE NOCASE').get(username)
-  const dummy = hashPassword(password, Buffer.alloc(16))
-  const valid = user ? verifyPassword(password, user.password_hash, user.password_salt) : verifyPassword(password, dummy.hash, dummy.salt) && false
+  let valid = false
+  if (user) valid = verifyPassword(password, user.password_hash, user.password_salt)
+  else crypto.scryptSync(password, Buffer.alloc(16), 64)
   if (!valid) {
     attempts.count += 1
     loginAttempts.set(event.sender.id, attempts)
