@@ -269,3 +269,127 @@ html{overflow-x:clip;scroll-behavior:smooth}body{overflow-x:clip}.shell{min-heig
  .settings-savebar{bottom:6px}
  .settings-savebar button{min-height:44px;flex:1}
 }
+
+
+/* REDRO glass sidebar refinement */
+.sidebar{
+  position:sticky;
+  top:16px;
+  align-self:flex-start;
+  height:calc(100svh - 32px);
+  min-height:560px;
+  margin:16px 0 16px 16px;
+  padding:20px 14px;
+  border:1px solid rgba(255,255,255,.78);
+  border-radius:24px;
+  color:#29282c;
+  background:rgba(255,255,255,.76);
+  -webkit-backdrop-filter:blur(24px) saturate(1.45);
+  backdrop-filter:blur(24px) saturate(1.45);
+  box-shadow:0 18px 48px rgba(28,24,27,.09);
+  overflow:hidden;
+  transition:width .48s cubic-bezier(.32,1.16,.42,1),padding .3s ease,background .25s ease;
+}
+.sidebar .brand{position:relative;padding:4px 7px 22px;gap:10px}
+.sidebar .mark{border-radius:14px;box-shadow:0 7px 18px rgba(215,25,45,.2)}
+.sidebar .brand b{color:#242329}
+.sidebar .brand small{color:#96919a}
+.sidebar .sidebar-toggle{
+  border-color:rgba(34,31,36,.1);
+  background:rgba(255,255,255,.75);
+  color:#49444b;
+  transition:background .2s ease,transform .2s ease;
+}
+.sidebar .sidebar-toggle:hover{background:#fff;color:var(--red);transform:scale(1.04)}
+.sidebar .clinic{
+  background:rgba(255,255,255,.62);
+  border:1px solid rgba(40,35,40,.07);
+  color:#38343a;
+  border-radius:16px;
+  margin-bottom:24px;
+  box-shadow:0 5px 16px rgba(30,25,30,.035);
+}
+.sidebar .clinic>svg{color:var(--red);flex:0 0 auto}
+.sidebar .clinic small{color:#8b858d}
+.sidebar .nav-title{color:#99939b;font-weight:700;letter-spacing:.04em;margin:0 8px 8px}
+.sidebar nav{position:relative;isolation:isolate;gap:5px}
+.sidebar .glass-pill{
+  position:absolute;
+  z-index:0;
+  top:0;
+  right:0;
+  left:0;
+  height:43px;
+  border-radius:13px;
+  background:rgba(215,25,45,.09);
+  box-shadow:inset 0 0 0 1px rgba(215,25,45,.07),0 5px 14px rgba(40,25,30,.035);
+  opacity:0;
+  pointer-events:none;
+  transition:transform .34s cubic-bezier(.32,1.16,.42,1),height .34s cubic-bezier(.32,1.16,.42,1),opacity .2s ease;
+}
+.sidebar nav button{
+  z-index:1;
+  min-height:43px;
+  border-radius:13px;
+  color:#77717a;
+  padding:11px 13px;
+  transition:color .2s ease,background .2s ease,transform .2s ease;
+}
+.sidebar nav button svg{flex:0 0 auto}
+.sidebar nav button.active{background:transparent;color:#c51c30;box-shadow:none;font-weight:700}
+.sidebar nav button.active:before{right:0;width:3px;background:var(--red)}
+.sidebar nav button:hover{color:#b7192c;background:rgba(215,25,45,.045)}
+.sidebar .side-foot{
+  border-top:1px solid rgba(40,35,40,.09);
+  color:#718b78;
+  line-height:1.8;
+  padding:15px 6px 0;
+}
+.sidebar.collapsed{
+  width:82px;
+  padding-left:10px;
+  padding-right:10px;
+}
+.sidebar.collapsed .brand{justify-content:center;flex-wrap:wrap;padding:4px 0 20px}
+.sidebar.collapsed .brand>div,
+.sidebar.collapsed .clinic,
+.sidebar.collapsed .nav-title,
+.sidebar.collapsed .side-foot{display:none}
+.sidebar.collapsed .sidebar-toggle{margin:8px auto 0}
+.sidebar.collapsed nav button{justify-content:center;padding:11px 8px;font-size:0;gap:0}
+.sidebar.collapsed nav button .sidebar-label{display:none}
+.sidebar.collapsed nav button.active:before{right:-10px}
+.sidebar.collapsed .glass-pill{right:0;left:0}
+@media(max-width:1000px) and (min-width:701px){
+  .sidebar{width:220px}
+  .sidebar.collapsed{width:82px}
+}
+@media(max-width:700px){
+  .sidebar{
+    position:sticky;
+    top:0;
+    height:auto;
+    min-height:0;
+    margin:0;
+    border-radius:0 0 18px 18px;
+    padding:12px;
+    overflow:visible;
+    background:rgba(255,255,255,.94);
+  }
+  .sidebar .brand{padding:0 4px 10px}
+  .sidebar .clinic,.sidebar .nav-title,.sidebar .side-foot{display:none}
+  .sidebar nav{display:flex;overflow-x:auto;scrollbar-width:none;padding-bottom:2px}
+  .sidebar nav::-webkit-scrollbar{display:none}
+  .sidebar nav button{flex:0 0 auto;white-space:nowrap;min-height:38px;padding:8px 10px;font-size:10px;gap:6px}
+  .sidebar nav button .sidebar-label{display:inline}
+  .sidebar .glass-pill{display:none}
+  .sidebar.collapsed{width:100%;padding:12px}
+  .sidebar.collapsed .brand{justify-content:flex-start;flex-wrap:nowrap;padding:0 4px 10px}
+  .sidebar.collapsed .brand>div{display:block}
+  .sidebar.collapsed .sidebar-toggle{display:none}
+  .sidebar.collapsed nav button{justify-content:center;padding:8px 10px;font-size:10px;gap:6px}
+  .sidebar.collapsed nav button .sidebar-label{display:inline}
+}
+@media(prefers-reduced-motion:reduce){
+  .sidebar,.sidebar .glass-pill,.sidebar nav button{transition:none!important}
+}
