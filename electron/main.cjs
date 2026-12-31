@@ -5,6 +5,9 @@ const fs = require('node:fs')
 const Database = require('better-sqlite3')
 
 let database
+
+// Keep Windows toast notifications associated with the installed REDRO Medix app.
+if (process.platform === 'win32') app.setAppUserModelId('com.redro.medix')
 const APP_KV_ENCRYPTION_PREFIX = 'redro-medix:safe-storage:v1:'
 
 function encodeAppData(value) {
