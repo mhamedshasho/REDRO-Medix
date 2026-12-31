@@ -299,7 +299,10 @@ protectedHandle('storage:set-many', (_event, entries) => {
     for (const [key, value] of items) write.run(key, value, now)
   })
   save(normalized)
-  recordAudit('update', 'settings', '', 'تحديث إعدادات التخزين المحلي')
+  for (const [key] of normalized) {
+    const entity = key.replace(/^redro-medix-/, '')
+    recordAudit('update', entity, '', 'تحديث بيانات ' + entity)
+  }
   return true
 })
 protectedHandle('storage:replace-all', (_event, entries) => {
