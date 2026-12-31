@@ -44,10 +44,11 @@ jobs:
       - name: Run packaged SQLite smoke test
         shell: pwsh
         run: |
-          $app = Resolve-Path "release/win-unpacked/REDRO Medix.exe"
-          & $app.Path --smoke-test
-          if ($LASTEXITCODE -ne 0) {
-            throw "Packaged Electron SQLite smoke test failed with exit code $LASTEXITCODE"
+          $app = (Resolve-Path "release/win-unpacked/REDRO Medix.exe").Path
+          $process = Start-Process -FilePath $app -ArgumentList "--smoke-test" -Wait -PassThru
+          Write-Host "Electron smoke-test process exit code: $($process.ExitCode)"
+          if ($process.ExitCode -ne 0) {
+            throw "Packaged Electron SQLite smoke test failed with exit code $($process.ExitCode)"
           }
 
       - name: Upload Windows installer
