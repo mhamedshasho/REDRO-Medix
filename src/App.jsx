@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { motion, useReducedMotion } from 'framer-motion'
+import { getUpcomingAppointmentReminders } from './notification-utils.mjs'
 import { Activity, CalendarDays, Users, Wallet, Plus, Search, ShieldCheck, X, Stethoscope, FileText, Eye, EyeOff, Save, PanelLeftClose, PanelLeftOpen, Printer, UserRound, CircleUserRound, CreditCard, UsersRound, LockKeyhole, KeyRound, ChevronLeft, ArrowLeft } from 'lucide-react'
 
 const today = () => { const date = new Date(); const offset = date.getTimezoneOffset(); return new Date(date.getTime() - offset * 60000).toISOString().slice(0, 10) }
@@ -277,16 +278,11 @@ function MedixApp({ role = 'owner' }) {
   useEffect(() => {
     if (!notificationSettings.appointments || typeof Notification === 'undefined' || Notification.permission !== 'granted') return
     const checkAppointments = () => {
-      const now = Date.now()
-      for (const appointment of appointments) {
-        if (!appointment?.id || !appointment.date || !appointment.time || ['ملغي', 'مكتمل'].includes(appointment.status)) continue
-        const scheduledAt = new Date(`${appointment.date}T${appointment.time.length === 5 ? appointment.time : appointment.time.slice(0, 5)}:00`).getTime()
-        const remaining = scheduledAt - now
-        if (!Number.isFinite(scheduledAt) || remaining < 0 || remaining > 30 * 60 * 1000) continue
+      for (const { appointment } of getUpcomingAppointmentReminders(appointments, Date.now())) {
         const key = `redro-medix-reminder-${appointment.id}-${appointment.date}-${appointment.time}`
         if (sessionStorage.getItem(key)) continue
         try {
-          const reminder = new Notification('REDRO Medix — تذكير موعد', { body: `لديك موعد قريب عند ${appointment.time}.`, tag: key })
+          const reminder = new Notification('REDRO Medix — تذكير موعد', { body: `لديك موعد قريب عند ${String(appointment.time).slice(0, 5)}.`, tag: key })
           reminder.onclick = () => { window.focus(); setTab('appointments') }
           sessionStorage.setItem(key, 'sent')
         } catch (error) { console.error('Appointment notification failed:', error) }
