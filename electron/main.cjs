@@ -33,7 +33,8 @@ function initDatabase() {
   database.pragma('journal_mode = WAL')
   database.pragma('foreign_keys = ON')
   database.pragma('busy_timeout = 5000')
-  database.exec(`CREATE TABLE IF NOT EXISTS app_kv (key TEXT PRIMARY KEY, value TEXT NOT NULL, updatedAt TEXT NOT NULL);\n  CREATE TABLE IF NOT EXISTS schema_migrations (
+  database.exec(`CREATE TABLE IF NOT EXISTS app_kv (key TEXT PRIMARY KEY, value TEXT NOT NULL, updatedAt TEXT NOT NULL);
+  CREATE TABLE IF NOT EXISTS schema_migrations (
     version INTEGER PRIMARY KEY, appliedAt TEXT NOT NULL
   )`)
   const applied = database.prepare('SELECT version FROM schema_migrations WHERE version = 1').get()
@@ -71,6 +72,60 @@ function insertRecord(table, record) {
   const placeholders = keys.map(() => '?').join(',')
   const result = database.prepare(`INSERT INTO "${table}" (${columns}) VALUES (${placeholders})`).run(...keys.map(k => clean[k]))
   return { ...clean, id: Number(result.lastInsertRowid) }
+}
+
+function runDatabaseSmokeTest() {
+  const marker = `REDRO_SMOKE_${Date.now()}`
+  const now = new Date().toISOString()
+  const key = 'redro-medix-smoke-test'
+  let patientId
+  let appointmentId
+  let transactionId
+  let documentId
+
+  try {
+    const patient = insertRecord('patients', {
+      fullName: marker, phone: '000', age: 30, gender: 'test', notes: 'temporary smoke test', createdAt: now
+    })
+    patientId = patient.id
+    const appointment = insertRecord('appointments', {
+      patientId, date: '2099-01-01', time: '09:00', service: 'smoke test', status: 'confirmed'
+    })
+    appointmentId = appointment.id
+    const transaction = insertRecord('transactions', {
+      kind: 'income', category: 'smoke test', amount: 1, date: '2099-01-01', note: marker
+    })
+    transactionId = transaction.id
+    const document = insertRecord('documents', { patientId, name: marker, createdAt: now })
+    documentId = document.id
+
+    const savedValue = { marker, patientId, appointmentId, transactionId, documentId }
+    database.prepare('INSERT INTO app_kv(key, value, updatedAt) VALUES(?, ?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value, updatedAt=excluded.updatedAt')
+      .run(key, JSON.stringify(savedValue), now)
+
+    const loaded = JSON.parse(database.prepare('SELECT value FROM app_kv WHERE key = ?').get(key).value)
+    if (loaded.marker !== marker) throw new Error('SQLite key/value persistence check failed')
+    if (database.prepare('SELECT fullName FROM patients WHERE id = ?').get(patientId)?.fullName !== marker) throw new Error('Patient insert/read check failed')
+    if (database.prepare('SELECT patientId FROM appointments WHERE id = ?').get(appointmentId)?.patientId !== patientId) throw new Error('Appointment relation check failed')
+    if (database.prepare('SELECT amount FROM transactions WHERE id = ?').get(transactionId)?.amount !== 1) throw new Error('Transaction insert/read check failed')
+    if (database.prepare('SELECT name FROM documents WHERE id = ?').get(documentId)?.name !== marker) throw new Error('Document insert/read check failed')
+
+    let foreignKeyRejected = false
+    try {
+      insertRecord('appointments', { patientId: -999999, date: '2099-01-01', time: '10:00', service: 'invalid relation' })
+    } catch {
+      foreignKeyRejected = true
+    }
+    if (!foreignKeyRejected) throw new Error('SQLite foreign-key constraint check failed')
+
+    console.log('REDRO_MEDIX_SQLITE_SMOKE_TEST: PASS')
+  } finally {
+    if (appointmentId) database.prepare('DELETE FROM appointments WHERE id = ?').run(appointmentId)
+    if (documentId) database.prepare('DELETE FROM documents WHERE id = ?').run(documentId)
+    if (transactionId) database.prepare('DELETE FROM transactions WHERE id = ?').run(transactionId)
+    if (patientId) database.prepare('DELETE FROM patients WHERE id = ?').run(patientId)
+    database.prepare('DELETE FROM app_kv WHERE key = ?').run(key)
+  }
 }
 
 ipcMain.handle('storage:get-all', () => Object.fromEntries(database.prepare('SELECT key, value FROM app_kv').all().map(row => [row.key, JSON.parse(row.value)])))
@@ -165,6 +220,17 @@ function createWindow() {
 }
 app.whenReady().then(() => {
   initDatabase()
+  if (process.argv.includes('--smoke-test')) {
+    try {
+      runDatabaseSmokeTest()
+      app.quit()
+    } catch (error) {
+      console.error('REDRO_MEDIX_SQLITE_SMOKE_TEST: FAIL', error)
+      if (database) database.close()
+      app.exit(1)
+    }
+    return
+  }
   createWindow()
   app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow() })
 })
