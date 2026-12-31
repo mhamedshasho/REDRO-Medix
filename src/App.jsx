@@ -4,6 +4,14 @@ import { Activity, CalendarDays, Users, Wallet, Plus, Search, ShieldCheck, X, St
 const today = () => { const date = new Date(); const offset = date.getTimezoneOffset(); return new Date(date.getTime() - offset * 60000).toISOString().slice(0, 10) }
 const money = value => new Intl.NumberFormat('ar-SY').format(Number(value || 0)) + ' ل.س'
 const initialPatients = []
+const STORAGE_DEFAULTS = {
+  'redro-medix-patients': [],
+  'redro-medix-appointments': [],
+  'redro-medix-transactions': [],
+  'redro-medix-documents': [],
+  'redro-medix-employees': [],
+  'redro-medix-clinic': { name: 'عيادتي الطبية', phone: '', address: '', specialty: '', logo: '' }
+}
 const read = (key, fallback) => {
   try { const value = localStorage.getItem(key); return value ? JSON.parse(value) : fallback }
   catch { return fallback }
@@ -15,7 +23,52 @@ export default function App() {
   const [transactions, setTransactions] = useState(() => read('redro-medix-transactions', []))
   const [documents, setDocuments] = useState(() => read('redro-medix-documents', []))
   const [employees, setEmployees] = useState(() => read('redro-medix-employees', []))
-  const [clinic, setClinic] = useState(() => read('redro-medix-clinic', { name: 'عيادتي الطبية', phone: '', address: '', specialty: '', logo: '' }))
+  const [clinic, setClinic] = useState(() => read('redro-medix-clinic', STORAGE_DEFAULTS['redro-medix-clinic']))
+  const [storageReady, setStorageReady] = useState(() => !window.medixDB)
+  useEffect(() => {
+    if (!window.medixDB) return
+    let active = true
+    const hydrate = async () => {
+      try {
+        let stored = await window.medixDB.storageGetAll()
+        if (!stored || Object.keys(stored).length === 0) {
+          const legacy = {}
+          for (const key of Object.keys(STORAGE_DEFAULTS)) {
+            const value = localStorage.getItem(key)
+            if (value !== null) {
+              try { legacy[key] = JSON.parse(value) } catch { /* ignore invalid legacy entry */ }
+            }
+          }
+          if (Object.keys(legacy).length) {
+            await window.medixDB.storageSetMany(legacy)
+            stored = legacy
+          }
+        }
+        if (!active) return
+        const value = (key) => stored?.[key] ?? STORAGE_DEFAULTS[key]
+        const nextPatients = Array.isArray(value('redro-medix-patients')) ? value('redro-medix-patients') : []
+        const nextAppointments = Array.isArray(value('redro-medix-appointments')) ? value('redro-medix-appointments') : []
+        const nextTransactions = Array.isArray(value('redro-medix-transactions')) ? value('redro-medix-transactions') : []
+        const nextDocuments = Array.isArray(value('redro-medix-documents')) ? value('redro-medix-documents') : []
+        const nextEmployees = Array.isArray(value('redro-medix-employees')) ? value('redro-medix-employees') : []
+        const nextClinic = value('redro-medix-clinic')
+        setPatients(nextPatients); setAppointments(nextAppointments); setTransactions(nextTransactions)
+        setDocuments(nextDocuments); setEmployees(nextEmployees); setClinic(nextClinic)
+        for (const [key, data] of Object.entries({
+          'redro-medix-patients': nextPatients, 'redro-medix-appointments': nextAppointments,
+          'redro-medix-transactions': nextTransactions, 'redro-medix-documents': nextDocuments,
+          'redro-medix-employees': nextEmployees, 'redro-medix-clinic': nextClinic
+        })) localStorage.setItem(key, JSON.stringify(data))
+      } catch (error) {
+        console.error('REDRO Medix SQLite hydration failed:', error)
+        if (active) setNotice('تعذر تحميل قاعدة البيانات المحلية. تحقق من مساحة التخزين ثم أعد تشغيل التطبيق.')
+      } finally {
+        if (active) setStorageReady(true)
+      }
+    }
+    hydrate()
+    return () => { active = false }
+  }, [])
   const [tab, setTab] = useState('overview')
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
   const sidebarPillRef = useRef(null)
@@ -64,7 +117,14 @@ export default function App() {
   const [settingsSearch, setSettingsSearch] = useState('')
   const [settingsTab, setSettingsTab] = useState('general')
   const [settingsSection, setSettingsSection] = useState('profile')
-  const save = (key, value, setter) => { localStorage.setItem(key, JSON.stringify(value)); setter(value) }
+  const save = (key, value, setter) => {
+    localStorage.setItem(key, JSON.stringify(value))
+    setter(value)
+    if (window.medixDB) window.medixDB.storageSetMany({ [key]: value }).catch(error => {
+      console.error('REDRO Medix SQLite save failed:', error)
+      setNotice('تعذر حفظ التغيير في قاعدة البيانات المحلية')
+    })
+  }
   const income = transactions.filter(x => x.kind === 'income').reduce((s, x) => s + Number(x.amount), 0)
   const expenses = transactions.filter(x => x.kind === 'expense').reduce((s, x) => s + Number(x.amount), 0)
   const filtered = useMemo(() => patients.filter(p => (p.name + ' ' + p.phone).toLowerCase().includes(search.toLowerCase())), [patients, search])
@@ -221,6 +281,7 @@ export default function App() {
     ...documents.filter(item => String(item.patientId) === String(selectedPatient.id)).map(item => ({ ...item, activityType: 'document', activityDate: item.date, activityLabel: 'مستند', activityTitle: item.name, activityMeta: (item.type || 'ملف') + ' · ' + Math.max(1, Math.round((item.size || 0) / 1024)) + ' KB' })),
     ...(detailDraft.visits || []).map(item => ({ ...item, activityType: 'visit', activityDate: item.date, activityLabel: 'زيارة', activityTitle: item.complaint, activityMeta: item.diagnosis || 'سجل زيارة' }))
   ].sort((a, b) => String(b.activityDate || '').localeCompare(String(a.activityDate || ''))).slice(0, 12) : []
+  if (!storageReady) return <div className="storage-loading" dir="rtl" role="status"><span className="storage-loading-mark">R</span><strong>REDRO Medix</strong><p>جارٍ تحميل قاعدة البيانات المحلية…</p></div>
   return <div className="shell" dir="rtl">
     <aside className={`sidebar${sidebarCollapsed ? " collapsed" : ""}`}><div className="brand">{clinic.logo?<img className="brand-clinic-logo" src={clinic.logo} alt="شعار العيادة"/>:<span className="mark">R</span>}<div><b>{clinic.name || "REDRO"}</b><small>MEDIX</small></div><button type="button" className="sidebar-toggle" onClick={()=>setSidebarCollapsed(value=>!value)} aria-label={sidebarCollapsed?"توسيع القائمة":"طي القائمة"} aria-keyshortcuts="Control+B Meta+B" title={sidebarCollapsed?"توسيع القائمة (Ctrl+B)":"طي القائمة (Ctrl+B)"}>{sidebarCollapsed?<PanelLeftOpen size={17}/>:<PanelLeftClose size={17}/>}</button></div><div className="clinic"><Stethoscope size={19}/><span><b>{clinic.name || "عيادتي الطبية"}</b><small>{clinic.specialty || "نظام الإدارة المحلي"}</small></span></div><p className="nav-title">القائمة الرئيسية</p><nav onMouseLeave={hideSidebarPill} onBlur={event=>{if(!event.currentTarget.contains(event.relatedTarget))hideSidebarPill()}}><div ref={sidebarPillRef} className="glass-pill" aria-hidden="true"/>{nav.map(([id,label,Icon])=><button key={id} type="button" aria-label={label} title={sidebarCollapsed?label:undefined} className={tab===id?'active':''} onClick={()=>setTab(id)} onMouseEnter={moveSidebarPill} onFocus={moveSidebarPill}><Icon size={18}/><span className="sidebar-label">{label}</span></button>)}</nav><div className="side-foot"><span className="online-dot"/> يعمل محلياً على هذا الجهاز</div></aside>
     <main><header><div><small>نظام إدارة العيادات</small><h1>{nav.find(x=>x[0]===tab)?.[1]}</h1></div><span className="date">{new Date().toLocaleDateString('ar-SY',{weekday:'long',day:'numeric',month:'long'})}</span></header>
@@ -240,7 +301,7 @@ export default function App() {
         {settingsSection==='team'&&<div className="settings-panel"><div className="settings-section-head"><h3>الفريق</h3><p>إدارة سجلات الموظفين من قسم الموظفين.</p></div><button className="primary" type="button" onClick={()=>setTab('employees')}>فتح إدارة الموظفين</button></div>}
         {settingsSection==='security'&&<div className="settings-security-grid"><div className="settings-panel"><div className="settings-section-head"><h3>الجلسات النشطة</h3><p>لا توجد جلسات حساب سحابية في وضع التشغيل المحلي.</p></div><div className="settings-empty"><ShieldCheck size={24}/><b>لا توجد جلسات متاحة</b><span>ستظهر الجلسات عند تفعيل المصادقة.</span></div></div><div className="settings-panel"><div className="settings-section-head"><h3>التحقق بخطوتين</h3><p>إعداد غير متاح قبل تفعيل نظام الحسابات.</p></div><span className="status-pill neutral">غير مفعّل · واجهة فقط</span></div><div className="settings-panel"><div className="settings-section-head"><h3>تغيير كلمة المرور</h3><p>إدارة كلمات المرور تتطلب خدمة مصادقة آمنة.</p></div><button type="button" className="table-action" disabled>غير متاح في النسخة المحلية</button></div><div className="settings-panel"><div className="settings-section-head"><h3>رموز الاسترداد</h3><p>لا يتم إنشاء رموز وهمية أو تخزين أسرار في المتصفح.</p></div><span className="status-pill neutral">بانتظار المصادقة</span></div></div>}
         {settingsSection==='keys'&&<div className="settings-panel"><div className="settings-section-head"><h3>مفاتيح API</h3><p>لا توجد تكاملات خادمية مفعّلة في هذه النسخة.</p></div><span className="status-pill neutral">لا توجد مفاتيح</span></div>}
-        <div className="settings-danger"><div><h3>منطقة خطرة</h3><p>إزالة بيانات REDRO Medix المحلية من هذا المتصفح إجراء لا يمكن التراجع عنه.</p></div><button type="button" className="danger-button" onClick={()=>{if(window.confirm('سيتم حذف بيانات REDRO Medix المحلية من هذا المتصفح. هل تريد المتابعة؟')){['redro-medix-patients','redro-medix-appointments','redro-medix-transactions','redro-medix-documents','redro-medix-employees','redro-medix-clinic'].forEach(key=>localStorage.removeItem(key));window.location.reload()}}}>حذف البيانات المحلية</button></div>
+        <div className="settings-danger"><div><h3>منطقة خطرة</h3><p>إزالة بيانات REDRO Medix المحلية من هذا المتصفح إجراء لا يمكن التراجع عنه.</p></div><button type="button" className="danger-button" onClick={()=>{if(window.confirm('سيتم حذف بيانات REDRO Medix المحلية من هذا المتصفح. هل تريد المتابعة؟')){['redro-medix-patients','redro-medix-appointments','redro-medix-transactions','redro-medix-documents','redro-medix-employees','redro-medix-clinic'].forEach(key=>localStorage.removeItem(key));if(window.medixDB)window.medixDB.storageClear().catch(error=>console.error('SQLite clear failed:',error));window.location.reload()}}}>حذف البيانات المحلية</button></div>
       </div></div>}
       {settingsTab==='notifications'&&<div className="settings-cards">{[['تذكيرات المواعيد','إعدادات عرض تذكيرات المواعيد','مفعّل'],['تنبيهات المبالغ المتبقية','إظهار تنبيه عند وجود رصيد مستحق','متاح محلياً'],['تنبيهات النسخ الاحتياطي','تذكير بتصدير نسخة احتياطية','يدوي']].filter(x=>(x[0]+' '+x[1]).includes(settingsSearch)).map(([title,desc,status])=><div className="settings-card"><div><h3>{title}</h3><p>{desc}</p><span className="status-pill neutral">{status}</span></div><button className="table-action" type="button" onClick={()=>notify('تم حفظ تفضيل العرض محلياً')}>حفظ</button></div>)}</div>}
       {settingsTab==='integrations'&&<div className="settings-cards">{[['الخادم','لا يوجد خادم متصل حالياً.'],['التخزين السحابي','البيانات محفوظة في المتصفح فقط.'],['واجهات API','التكاملات غير مفعّلة في هذه النسخة.']].filter(x=>(x[0]+' '+x[1]).includes(settingsSearch)).map(([title,desc])=><div className="settings-card"><div><h3>{title}</h3><p>{desc}</p><span className="status-pill neutral">غير متصل</span></div><button className="table-action" type="button" disabled>غير متاح</button></div>)}</div>}
