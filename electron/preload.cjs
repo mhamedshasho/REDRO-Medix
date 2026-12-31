@@ -11,6 +11,7 @@ contextBridge.exposeInMainWorld('medixDB', {
   teamList: () => invoke('team:list'),
   teamCreate: input => invoke('team:create', input),
   teamSetActive: (id, active) => invoke('team:set-active', id, active),
+  teamSyncRole: id => invoke('team:sync-role', id),
   storageGetAll: () => invoke('storage:get-all'),
   storageSetMany: entries => invoke('storage:set-many', entries),
   storageReplaceAll: entries => invoke('storage:replace-all', entries),
