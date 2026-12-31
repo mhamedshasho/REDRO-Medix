@@ -73,6 +73,7 @@ function MedixApp({ role = 'owner' }) {
   const [employees, setEmployees] = useState(() => read('redro-medix-employees', []))
   const [clinic, setClinic] = useState(() => read('redro-medix-clinic', STORAGE_DEFAULTS['redro-medix-clinic']))
   const [storageReady, setStorageReady] = useState(() => !window.medixDB)
+  const [storageError, setStorageError] = useState('')
   useEffect(() => {
     if (!window.medixDB) return
     let active = true
@@ -115,7 +116,12 @@ function MedixApp({ role = 'owner' }) {
         for (const key of allowedKeys) localStorage.removeItem(key)
       } catch (error) {
         console.error('REDRO Medix SQLite hydration failed:', error)
-        if (active) setNotice('تعذر تحميل قاعدة البيانات المحلية. تحقق من مساحة التخزين ثم أعد تشغيل التطبيق.')
+        if (active) {
+          // Fail closed: never expose stale plaintext localStorage data when SQLite cannot be loaded.
+          setPatients([]); setAppointments([]); setTransactions([]); setDocuments([]); setEmployees([])
+          setClinic(STORAGE_DEFAULTS['redro-medix-clinic'])
+          setStorageError('تعذر فتح قاعدة البيانات المحلية. لم يتم تحميل أي بيانات قديمة غير محمية.')
+        }
       } finally {
         if (active) setStorageReady(true)
       }
@@ -466,6 +472,7 @@ function MedixApp({ role = 'owner' }) {
     ...documents.filter(item => String(item.patientId) === String(selectedPatient.id)).map(item => ({ ...item, activityType: 'document', activityDate: item.date, activityLabel: 'مستند', activityTitle: item.name, activityMeta: (item.type || 'ملف') + ' · ' + Math.max(1, Math.round((item.size || 0) / 1024)) + ' KB' })),
     ...(detailDraft.visits || []).map(item => ({ ...item, activityType: 'visit', activityDate: item.date, activityLabel: 'زيارة', activityTitle: item.complaint, activityMeta: item.diagnosis || 'سجل زيارة' }))
   ].sort((a, b) => String(b.activityDate || '').localeCompare(String(a.activityDate || ''))).slice(0, 12) : []
+  if (storageError) return <main className="storage-loading" dir="rtl" role="alert"><img src="/medix-logo.svg" alt="REDRO Medix" style={{width:220,maxWidth:'72vw',height:'auto',objectFit:'contain'}}/><h2>تعذر تحميل البيانات بأمان</h2><p>{storageError}</p><button type="button" className="primary" onClick={() => window.location.reload()}>إعادة المحاولة</button></main>
   if (!storageReady) return <div className="storage-loading" dir="rtl" role="status"><img src="/medix-logo.svg" alt="MEDIX — نظام إدارة العيادات" style={{width:240,maxWidth:'72vw',height:'auto',objectFit:'contain'}}/><p>جارٍ تحميل قاعدة البيانات المحلية…</p></div>
   return <div className="shell" dir="rtl">
     <aside className={`sidebar${sidebarCollapsed ? " collapsed" : ""}`}><div className="brand"><img className="brand-medix-logo" src="/medix-logo.svg" alt="MEDIX — نظام إدارة العيادات" style={{width:sidebarCollapsed?54:174,height:sidebarCollapsed?48:96,objectFit:'contain',flexShrink:0,transition:'width .25s ease,height .25s ease'}}/><button type="button" className="sidebar-toggle" onClick={()=>setSidebarCollapsed(value=>!value)} aria-label={sidebarCollapsed?"توسيع القائمة":"طي القائمة"} aria-keyshortcuts="Control+B Meta+B" title={sidebarCollapsed?"توسيع القائمة (Ctrl+B)":"طي القائمة (Ctrl+B)"}>{sidebarCollapsed?<PanelLeftOpen size={17}/>:<PanelLeftClose size={17}/>}</button></div><div className="clinic"><Stethoscope size={19}/><span><b>{clinic.name || "عيادتي الطبية"}</b><small>{clinic.specialty || "نظام الإدارة المحلي"}</small></span></div><p className="nav-title">القائمة الرئيسية</p><nav onMouseLeave={hideSidebarPill} onBlur={event=>{if(!event.currentTarget.contains(event.relatedTarget))hideSidebarPill()}}><div ref={sidebarPillRef} className="glass-pill" aria-hidden="true"/>{nav.map(([id,label,Icon])=><button key={id} type="button" aria-label={label} title={sidebarCollapsed?label:undefined} className={tab===id?'active':''} onClick={()=>setTab(id)} onMouseEnter={moveSidebarPill} onFocus={moveSidebarPill}><Icon size={18}/><span className="sidebar-label">{label}</span></button>)}</nav><div className="side-foot"><span className="online-dot"/> يعمل محلياً على هذا الجهاز</div></aside>
