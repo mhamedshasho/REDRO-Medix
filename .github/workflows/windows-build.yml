@@ -4,6 +4,8 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
+    tags:
+      - "v*"
     paths:
       - "package.json"
       - "electron/**"
@@ -11,9 +13,6 @@ on:
       - "index.html"
       - "vite.config.js"
       - ".github/workflows/windows-build.yml"
-  push_tags:
-    tags:
-      - "v*"
 
 permissions:
   contents: read
@@ -30,7 +29,6 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 20
-          cache: npm
 
       - name: Install dependencies and rebuild native modules
         run: npm install --no-audit --no-fund
