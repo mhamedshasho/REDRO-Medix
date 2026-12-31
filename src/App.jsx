@@ -111,11 +111,8 @@ function MedixApp({ role = 'owner' }) {
         const nextClinic = value('redro-medix-clinic')
         setPatients(nextPatients); setAppointments(nextAppointments); setTransactions(nextTransactions)
         setDocuments(nextDocuments); setEmployees(nextEmployees); setClinic(nextClinic)
-        for (const [key, data] of Object.entries({
-          'redro-medix-patients': nextPatients, 'redro-medix-appointments': nextAppointments,
-          'redro-medix-transactions': nextTransactions, 'redro-medix-documents': nextDocuments,
-          'redro-medix-employees': nextEmployees, 'redro-medix-clinic': nextClinic
-        })) localStorage.setItem(key, JSON.stringify(data))
+        // Electron data belongs in encrypted SQLite only; remove any legacy plaintext browser copies.
+        for (const key of allowedKeys) localStorage.removeItem(key)
       } catch (error) {
         console.error('REDRO Medix SQLite hydration failed:', error)
         if (active) setNotice('تعذر تحميل قاعدة البيانات المحلية. تحقق من مساحة التخزين ثم أعد تشغيل التطبيق.')
@@ -210,11 +207,16 @@ function MedixApp({ role = 'owner' }) {
     return () => { active = false }
   }, [role, tab])
   const save = (key, value, setter) => {
-    localStorage.setItem(key, JSON.stringify(value))
-    setter(value)
-    if (window.medixDB) window.medixDB.storageSetMany({ [key]: value }).catch(error => {
+    if (!window.medixDB) {
+      localStorage.setItem(key, JSON.stringify(value))
+      setter(value)
+      return
+    }
+    window.medixDB.storageSetMany({ [key]: value }).then(() => {
+      setter(value)
+    }).catch(error => {
       console.error('REDRO Medix SQLite save failed:', error)
-      setNotice('تعذر حفظ التغيير في قاعدة البيانات المحلية')
+      setNotice('تعذر حفظ التغيير في قاعدة البيانات المحلية. لم يتم اعتماد التعديل.')
     })
   }
   const income = transactions.filter(x => x.kind === 'income').reduce((s, x) => s + Number(x.amount), 0)
@@ -354,8 +356,12 @@ function MedixApp({ role = 'owner' }) {
             ? data.clinic
             : { name: 'عيادتي الطبية', phone: '', address: '', specialty: '', logo: '' }
         }
-        if (window.medixDB) await window.medixDB.storageReplaceAll(next)
-        for (const [key, value] of Object.entries(next)) localStorage.setItem(key, JSON.stringify(value))
+        if (window.medixDB) {
+          await window.medixDB.storageReplaceAll(next)
+          for (const key of Object.keys(next)) localStorage.removeItem(key)
+        } else {
+          for (const [key, value] of Object.entries(next)) localStorage.setItem(key, JSON.stringify(value))
+        }
         setPatients(next['redro-medix-patients'])
         setAppointments(next['redro-medix-appointments'])
         setTransactions(next['redro-medix-transactions'])
