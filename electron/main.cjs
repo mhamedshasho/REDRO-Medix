@@ -421,11 +421,11 @@ protectedHandle('storage:clear', (_event, session) => {\n  assertOwner(session)
   recordAudit('delete', 'settings', '', 'مسح إعدادات التطبيق')
   return true
 })
-protectedHandle('db:count', (_event, table) => {
+protectedHandle('db:count', (_event, session, table) => {
   assertTable(table)
   return database.prepare(`SELECT COUNT(*) AS count FROM "${table}"`).get().count
 })
-protectedHandle('db:all', (_event, table, order = 'id', direction = 'ASC') => {
+protectedHandle('db:all', (_event, session, table, order = 'id', direction = 'ASC') => {
   assertTable(table)
   const allowed = {
     patients: ['id','fullName','createdAt'], appointments: ['id','date','time'],
@@ -435,19 +435,19 @@ protectedHandle('db:all', (_event, table, order = 'id', direction = 'ASC') => {
   const dir = direction === 'DESC' ? 'DESC' : 'ASC'
   return database.prepare(`SELECT * FROM "${table}" ORDER BY "${order}" ${dir}`).all()
 })
-protectedHandle('db:add', (_event, table, record) => {
+protectedHandle('db:add', (_event, session, table, record) => {
   const saved = insertRecord(table, record)
   recordAudit('create', table, saved.id, 'إضافة سجل جديد')
   return saved
 })
-protectedHandle('db:bulk-add', (_event, table, records) => {
+protectedHandle('db:bulk-add', (_event, session, table, records) => {
   assertTable(table)
   if (!Array.isArray(records)) throw new Error('Expected an array')
   const saved = database.transaction(items => items.map(record => insertRecord(table, record)))(records)
   recordAudit('create', table, '', `إضافة ${saved.length} سجل`)
   return saved
 })
-protectedHandle('db:clear', (_event, table) => {
+protectedHandle('db:clear', (_event, session, table) => {
   assertTable(table)
   database.prepare(`DELETE FROM "${table}"`).run()
   database.prepare("DELETE FROM sqlite_sequence WHERE name = ?").run(table)
