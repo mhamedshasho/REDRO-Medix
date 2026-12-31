@@ -114,8 +114,8 @@ function verifyPassword(password, storedHash, storedSalt) {
   return expected.length === actual.length && crypto.timingSafeEqual(expected, actual)
 }
 
-function recordAudit(action, entity, entityId = '', summary = '') {
-  const user = database.prepare('SELECT id FROM local_users ORDER BY id LIMIT 1').get()
+function recordAudit(action, entity, entityId = '', summary = '', actorId = null) {
+  const user = actorId ? { id: actorId } : database.prepare('SELECT id FROM local_users ORDER BY id LIMIT 1').get()
   database.prepare('INSERT INTO audit_logs(user_id, action, entity, entity_id, summary, created_at) VALUES(?, ?, ?, ?, ?, ?)')
     .run(user?.id ?? null, action, entity, String(entityId ?? ''), String(summary).slice(0, 240), new Date().toISOString())
 }
@@ -347,7 +347,7 @@ ipcMain.handle('team:create', (event, input) => {
   const credentialsHash = hashPassword(password)
   const result = database.prepare('INSERT INTO employee_accounts(employee_id, username, password_hash, password_salt, role, active, created_at) VALUES(?, ?, ?, ?, ?, 1, ?)')
     .run(employeeId, username, credentialsHash.hash, credentialsHash.salt, role, new Date().toISOString())
-  recordAudit('create', 'employee_account', result.lastInsertRowid, 'إنشاء حساب دخول لموظف')
+  recordAudit('create', 'employee_account', result.lastInsertRowid, 'إنشاء حساب دخول لموظف', session.userId)
   return { id: Number(result.lastInsertRowid), employeeId, username, role, active: 1 }
 })
 ipcMain.handle('team:set-active', (event, accountId, active) => {
@@ -357,7 +357,7 @@ ipcMain.handle('team:set-active', (event, accountId, active) => {
   assertOwner(session)
   if (!Number.isInteger(accountId) || accountId < 1 || typeof active !== 'boolean') throw new Error('Invalid account update')
   database.prepare('UPDATE employee_accounts SET active = ? WHERE id = ?').run(active ? 1 : 0, accountId)
-  recordAudit(active ? 'enable' : 'disable', 'employee_account', accountId, active ? 'تفعيل حساب موظف' : 'تعطيل حساب موظف')
+  recordAudit(active ? 'enable' : 'disable', 'employee_account', accountId, active ? 'تفعيل حساب موظف' : 'تعطيل حساب موظف', session.userId)
   return true
 })
 
@@ -377,7 +377,7 @@ ipcMain.handle('auth:change-password', (event, credentials) => {
   const table = session.role === 'owner' ? 'local_users' : 'employee_accounts'
   database.prepare('UPDATE ' + table + ' SET password_hash = ?, password_salt = ? WHERE id = ?')
     .run(nextCredentials.hash, nextCredentials.salt, user.id)
-  recordAudit('update', 'account_password', user.id, 'تغيير كلمة مرور الحساب')
+  recordAudit('update', 'account_password', user.id, 'تغيير كلمة مرور الحساب', session.userId)
   return true
 })
 
@@ -407,7 +407,7 @@ protectedHandle('storage:set-many', (_event, session, entries) => {
   save(normalized)
   for (const [key] of normalized) {
     const entity = key.replace(/^redro-medix-/, '')
-    recordAudit('update', entity, '', 'تحديث بيانات ' + entity)
+    recordAudit('update', entity, '', 'تحديث بيانات ' + entity, session.userId)
   }
   return true
 })
@@ -432,20 +432,20 @@ protectedHandle('storage:replace-all', (_event, session, entries) => {
     for (const [key, value] of items) write.run(key, value, now)
   })
   replace(normalized)
-  recordAudit('restore', 'settings', '', 'استبدال إعدادات التطبيق')
+  recordAudit('restore', 'settings', '', 'استبدال إعدادات التطبيق', session.userId)
   return true
 })
 protectedHandle('storage:remove', (_event, session, key) => {
   assertOwner(session)
   if (typeof key !== 'string' || !/^redro-medix-[a-z-]+$/.test(key)) throw new Error('Invalid storage key')
   database.prepare('DELETE FROM app_kv WHERE key = ?').run(key)
-  recordAudit('delete', 'settings', key, 'حذف إعداد محلي')
+  recordAudit('delete', 'settings', key, 'حذف إعداد محلي', session.userId)
   return true
 })
 protectedHandle('storage:clear', (_event, session) => {
   assertOwner(session)
   database.prepare("DELETE FROM app_kv WHERE key LIKE 'redro-medix-%'").run()
-  recordAudit('delete', 'settings', '', 'مسح إعدادات التطبيق')
+  recordAudit('delete', 'settings', '', 'مسح إعدادات التطبيق', session.userId)
   return true
 })
 protectedHandle('db:count', (_event, session, table) => {
@@ -467,7 +467,7 @@ protectedHandle('db:all', (_event, session, table, order = 'id', direction = 'AS
 protectedHandle('db:add', (_event, session, table, record) => {
   assertPermission(session, table, 'write')
   const saved = insertRecord(table, record)
-  recordAudit('create', table, saved.id, 'إضافة سجل جديد')
+  recordAudit('create', table, saved.id, 'إضافة سجل جديد', session.userId)
   return saved
 })
 protectedHandle('db:bulk-add', (_event, session, table, records) => {
@@ -475,7 +475,7 @@ protectedHandle('db:bulk-add', (_event, session, table, records) => {
   assertPermission(session, table, 'write')
   if (!Array.isArray(records)) throw new Error('Expected an array')
   const saved = database.transaction(items => items.map(record => insertRecord(table, record)))(records)
-  recordAudit('create', table, '', `إضافة ${saved.length} سجل`)
+  recordAudit('create', table, '', `إضافة ${saved.length} سجل`, session.userId)
   return saved
 })
 protectedHandle('db:clear', (_event, session, table) => {
@@ -483,12 +483,12 @@ protectedHandle('db:clear', (_event, session, table) => {
   assertTable(table)
   database.prepare(`DELETE FROM "${table}"`).run()
   database.prepare("DELETE FROM sqlite_sequence WHERE name = ?").run(table)
-  recordAudit('delete', table, '', 'مسح جميع السجلات')
+  recordAudit('delete', table, '', 'مسح جميع السجلات', session.userId)
   return true
 })
 protectedHandle('db:export-all', (_event, session) => {
   assertOwner(session)
-  recordAudit('export', 'backup', '', 'تصدير نسخة احتياطية')
+  recordAudit('export', 'backup', '', 'تصدير نسخة احتياطية', session.userId)
   return ({
   app: 'REDRO Medix', version: 1, exportedAt: new Date().toISOString(),
   patients: database.prepare('SELECT * FROM patients').all(),
@@ -518,7 +518,7 @@ protectedHandle('db:replace-all', (_event, session, payload) => {
     }
   })
   replace()
-  recordAudit('restore', 'backup', '', 'استعادة نسخة احتياطية')
+  recordAudit('restore', 'backup', '', 'استعادة نسخة احتياطية', session.userId)
   return true
 })
 
