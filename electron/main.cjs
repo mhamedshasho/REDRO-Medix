@@ -174,6 +174,7 @@ function runDatabaseSmokeTest() {
   if (verifyPassword(testPassword + '-wrong', passwordRecord.hash, passwordRecord.salt)) throw new Error('Incorrect password was accepted')
   const authMarker = 'redro_smoke_' + Date.now()
   let authUserId
+  let employeeAccountId
   try {
     const result = database.prepare('INSERT INTO local_users(username, password_hash, password_salt, role, created_at) VALUES(?, ?, ?, ?, ?)')
       .run(authMarker, passwordRecord.hash, passwordRecord.salt, 'owner', new Date().toISOString())
@@ -186,7 +187,22 @@ function runDatabaseSmokeTest() {
         .run(authMarker, passwordRecord.hash, passwordRecord.salt, 'owner', new Date().toISOString())
     } catch { duplicateRejected = true }
     if (!duplicateRejected) throw new Error('Duplicate local username was accepted')
+    const employeeAccount = database.prepare('INSERT INTO employee_accounts(employee_id, username, password_hash, password_salt, role, active, created_at) VALUES(?, ?, ?, ?, ?, 1, ?)')
+      .run('smoke-employee-' + Date.now(), authMarker + '_doctor', passwordRecord.hash, passwordRecord.salt, 'doctor', new Date().toISOString())
+    employeeAccountId = Number(employeeAccount.lastInsertRowid)
+    const employeeStored = database.prepare('SELECT role, active, password_hash, password_salt FROM employee_accounts WHERE id = ?').get(employeeAccountId)
+    if (employeeStored.role !== 'doctor' || employeeStored.active !== 1 || !verifyPassword(testPassword, employeeStored.password_hash, employeeStored.password_salt)) throw new Error('Employee account persistence test failed')
+    database.prepare('UPDATE employee_accounts SET active = 0 WHERE id = ?').run(employeeAccountId)
+    if (database.prepare('SELECT active FROM employee_accounts WHERE id = ?').get(employeeAccountId).active !== 0) throw new Error('Employee account disable test failed')
+    assertPermission({ role: 'doctor' }, 'patients', 'read')
+    let denied = false
+    try { assertPermission({ role: 'doctor' }, 'transactions', 'write') } catch { denied = true }
+    if (!denied) throw new Error('Role permission test failed')
+    let receptionistDenied = false
+    try { assertPermission({ role: 'receptionist' }, 'documents', 'read') } catch { receptionistDenied = true }
+    if (!receptionistDenied) throw new Error('Reception permission test failed')
   } finally {
+    if (employeeAccountId) database.prepare('DELETE FROM employee_accounts WHERE id = ?').run(employeeAccountId)
     if (authUserId) database.prepare('DELETE FROM local_users WHERE id = ?').run(authUserId)
   }
 
@@ -324,6 +340,7 @@ ipcMain.handle('team:create', (event, input) => {
   const role = String(input?.role || '')
   if (!employeeId || !/^[a-zA-Z0-9_.-]{3,32}$/.test(username) || password.length < 12 || password.length > 128) throw new Error('Invalid account details')
   if (!['manager','doctor','receptionist','accountant'].includes(role)) throw new Error('Unsupported employee role')
+  if (database.prepare('SELECT 1 FROM local_users WHERE username = ? COLLATE NOCASE').get(username)) throw new Error('Username is already in use')
   const employee = employeeCollection().find(item => String(item.id) === employeeId)
   if (!employee || employee.status === 'غير نشط') throw new Error('Employee is missing or inactive')
   if (employeeRoleToAccountRole(employee.role) !== role) throw new Error('Account role must match employee role')
