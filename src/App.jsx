@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { motion } from 'framer-motion'
+import { motion, useReducedMotion } from 'framer-motion'
 import { Activity, CalendarDays, Users, Wallet, Plus, Search, ShieldCheck, X, Stethoscope, FileText, Eye, EyeOff, Save, PanelLeftClose, PanelLeftOpen, Printer, UserRound, CircleUserRound, CreditCard, UsersRound, LockKeyhole, KeyRound, ChevronLeft, ArrowLeft } from 'lucide-react'
 
 const today = () => { const date = new Date(); const offset = date.getTimezoneOffset(); return new Date(date.getTime() - offset * 60000).toISOString().slice(0, 10) }
@@ -490,6 +490,7 @@ function Empty({children}){return <p className="empty">{children}</p>}
 
 
 export default function App() {
+  const reduceMotion = useReducedMotion()
   const [auth, setAuth] = useState({ loading: true, configured: false, authenticated: false, username: '' })
   const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
@@ -538,9 +539,9 @@ export default function App() {
       <div className="glass-auth-shade" aria-hidden="true" />
       <motion.section
         className="glass-auth-card"
-        initial={{ opacity: 0, y: 22, scale: .985 }}
+        initial={reduceMotion ? false : { opacity: 0, y: 22, scale: .985 }}
         animate={{ opacity: 1, y: 0, scale: 1 }}
-        transition={{ duration: .55, ease: [0.22, 1, 0.36, 1] }}
+        transition={reduceMotion ? { duration: 0 } : { duration: .55, ease: [0.22, 1, 0.36, 1] }}
       >
         <section className="glass-auth-form-panel">
           <div className="glass-auth-mobile-brand">
@@ -609,8 +610,8 @@ export default function App() {
               className="glass-submit"
               type="submit"
               disabled={busy}
-              whileHover={busy ? undefined : { y: -1 }}
-              whileTap={busy ? undefined : { scale: .985 }}
+              whileHover={busy || reduceMotion ? undefined : { y: -1 }}
+              whileTap={busy || reduceMotion ? undefined : { scale: .985 }}
             >
               <span>{busy ? 'جارٍ التحقق…' : auth.configured ? 'تسجيل الدخول' : 'إنشاء حساب المالك'}</span>
               {!busy && <ArrowLeft size={17} aria-hidden="true" />}
@@ -631,9 +632,9 @@ export default function App() {
           </div>
           <motion.div
             className="glass-story-copy"
-            initial={{ opacity: 0, x: -14 }}
+            initial={reduceMotion ? false : { opacity: 0, x: -14 }}
             animate={{ opacity: 1, x: 0 }}
-            transition={{ delay: .16, duration: .55 }}
+            transition={reduceMotion ? { duration: 0 } : { delay: .16, duration: .55 }}
           >
             <span className="glass-story-kicker">CLINIC MANAGEMENT · OFFLINE FIRST</span>
             <h2>إدارة أوضح.<br />رعاية أفضل.</h2>
