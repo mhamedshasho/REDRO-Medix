@@ -89,6 +89,20 @@ function initDatabase() {
   }
 }
 
+function hashPassword(password, salt = crypto.randomBytes(16)) {
+  return {
+    salt: salt.toString('hex'),
+    hash: crypto.scryptSync(String(password), salt, 64).toString('hex')
+  }
+}
+
+function verifyPassword(password, storedHash, storedSalt) {
+  const salt = Buffer.from(storedSalt, 'hex')
+  const expected = Buffer.from(storedHash, 'hex')
+  const actual = crypto.scryptSync(String(password), salt, 64)
+  return expected.length === actual.length && crypto.timingSafeEqual(expected, actual)
+}
+
 function recordAudit(action, entity, entityId = '', summary = '') {
   const user = database.prepare('SELECT id FROM local_users ORDER BY id LIMIT 1').get()
   database.prepare('INSERT INTO audit_logs(user_id, action, entity, entity_id, summary, created_at) VALUES(?, ?, ?, ?, ?, ?)')
@@ -121,6 +135,28 @@ function insertRecord(table, record) {
 }
 
 function runDatabaseSmokeTest() {
+  const testPassword = 'REDRO-Test-Password-2026!'
+  const passwordRecord = hashPassword(testPassword)
+  if (!verifyPassword(testPassword, passwordRecord.hash, passwordRecord.salt)) throw new Error('Password hash verification failed')
+  if (verifyPassword(testPassword + '-wrong', passwordRecord.hash, passwordRecord.salt)) throw new Error('Incorrect password was accepted')
+  const authMarker = 'redro_smoke_' + Date.now()
+  let authUserId
+  try {
+    const result = database.prepare('INSERT INTO local_users(username, password_hash, password_salt, role, created_at) VALUES(?, ?, ?, ?, ?)')
+      .run(authMarker, passwordRecord.hash, passwordRecord.salt, 'owner', new Date().toISOString())
+    authUserId = Number(result.lastInsertRowid)
+    const stored = database.prepare('SELECT password_hash, password_salt, role FROM local_users WHERE id = ?').get(authUserId)
+    if (stored.role !== 'owner' || !verifyPassword(testPassword, stored.password_hash, stored.password_salt)) throw new Error('Local account persistence test failed')
+    let duplicateRejected = false
+    try {
+      database.prepare('INSERT INTO local_users(username, password_hash, password_salt, role, created_at) VALUES(?, ?, ?, ?, ?)')
+        .run(authMarker, passwordRecord.hash, passwordRecord.salt, 'owner', new Date().toISOString())
+    } catch { duplicateRejected = true }
+    if (!duplicateRejected) throw new Error('Duplicate local username was accepted')
+  } finally {
+    if (authUserId) database.prepare('DELETE FROM local_users WHERE id = ?').run(authUserId)
+  }
+
   const marker = `REDRO_SMOKE_${Date.now()}`
   const now = new Date().toISOString()
   const key = 'redro-medix-smoke-test'
@@ -164,7 +200,7 @@ function runDatabaseSmokeTest() {
     }
     if (!foreignKeyRejected) throw new Error('SQLite foreign-key constraint check failed')
 
-    console.log('REDRO_MEDIX_SQLITE_SMOKE_TEST: PASS')
+    console.log('REDRO_MEDIX_AUTH_AND_SQLITE_SMOKE_TEST: PASS')
   } finally {
     if (appointmentId) database.prepare('DELETE FROM appointments WHERE id = ?').run(appointmentId)
     if (documentId) database.prepare('DELETE FROM documents WHERE id = ?').run(documentId)
@@ -188,12 +224,11 @@ ipcMain.handle('auth:setup', (event, credentials) => {
   const password = String(credentials?.password || '')
   if (username.length > 32 || !/^[a-zA-Z0-9_.-]{3,32}$/.test(username)) throw new Error('Username must be 3-32 characters')
   if (password.length < 12 || password.length > 128) throw new Error('Password must be at least 12 characters')
-  const salt = crypto.randomBytes(16)
-  const hash = crypto.scryptSync(password, salt, 64)
+  const credentialsHash = hashPassword(password)
   const create = database.transaction(() => {
     if (database.prepare('SELECT COUNT(*) AS count FROM local_users').get().count > 0) throw new Error('Initial account already exists')
     database.prepare('INSERT INTO local_users(username, password_hash, password_salt, role, created_at) VALUES(?, ?, ?, ?, ?)')
-      .run(username, hash.toString('hex'), salt.toString('hex'), 'owner', new Date().toISOString())
+      .run(username, credentialsHash.hash, credentialsHash.salt, 'owner', new Date().toISOString())
   })
   create()
   authenticatedSenders.add(event.sender.id)
@@ -209,10 +244,8 @@ ipcMain.handle('auth:login', (event, credentials) => {
   const password = String(credentials?.password || '')
   if (username.length > 32 || password.length > 128) throw new Error('Invalid username or password')
   const user = database.prepare('SELECT id, username, password_hash, password_salt, role FROM local_users WHERE username = ? COLLATE NOCASE').get(username)
-  const salt = user ? Buffer.from(user.password_salt, 'hex') : Buffer.alloc(16)
-  const expected = user ? Buffer.from(user.password_hash, 'hex') : Buffer.alloc(64)
-  const actual = crypto.scryptSync(password, salt, 64)
-  const valid = user && expected.length === actual.length && crypto.timingSafeEqual(expected, actual)
+  const dummy = hashPassword(password, Buffer.alloc(16))
+  const valid = user ? verifyPassword(password, user.password_hash, user.password_salt) : verifyPassword(password, dummy.hash, dummy.salt) && false
   if (!valid) {
     attempts.count += 1
     loginAttempts.set(event.sender.id, attempts)
@@ -235,14 +268,10 @@ ipcMain.handle('auth:change-password', (event, credentials) => {
   if (currentPassword.length > 128 || newPassword.length < 12 || newPassword.length > 128) throw new Error('New password must be at least 12 characters')
   const user = database.prepare('SELECT id, password_hash, password_salt FROM local_users ORDER BY id LIMIT 1').get()
   if (!user) throw new Error('Local owner account not found')
-  const salt = Buffer.from(user.password_salt, 'hex')
-  const expected = Buffer.from(user.password_hash, 'hex')
-  const actual = crypto.scryptSync(currentPassword, salt, 64)
-  if (expected.length !== actual.length || !crypto.timingSafeEqual(expected, actual)) throw new Error('Current password is incorrect')
-  const nextSalt = crypto.randomBytes(16)
-  const nextHash = crypto.scryptSync(newPassword, nextSalt, 64)
+  if (!verifyPassword(currentPassword, user.password_hash, user.password_salt)) throw new Error('Current password is incorrect')
+  const nextCredentials = hashPassword(newPassword)
   database.prepare('UPDATE local_users SET password_hash = ?, password_salt = ? WHERE id = ?')
-    .run(nextHash.toString('hex'), nextSalt.toString('hex'), user.id)
+    .run(nextCredentials.hash, nextCredentials.salt, user.id)
   return true
 })
 
