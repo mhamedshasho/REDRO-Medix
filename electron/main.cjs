@@ -8,8 +8,20 @@ let database
 const authenticatedSenders = new Set()
 const loginAttempts = new Map()
 
+function assertTrustedFrame(event) {
+  const frame = event.senderFrame
+  if (!frame || frame !== event.sender.mainFrame) throw new Error('Untrusted IPC frame')
+  let url
+  try { url = new URL(frame.url) } catch { throw new Error('Untrusted IPC origin') }
+  const trusted = app.isPackaged
+    ? url.protocol === 'file:' && url.pathname.endsWith('/dist/index.html')
+    : url.origin === 'http://127.0.0.1:5173'
+  if (!trusted) throw new Error('Untrusted IPC origin')
+}
+
 function protectedHandle(channel, handler) {
   ipcMain.handle(channel, (event, ...args) => {
+    assertTrustedFrame(event)
     if (!authenticatedSenders.has(event.sender.id)) throw new Error('Authentication required')
     return handler(event, ...args)
   })
@@ -146,15 +158,19 @@ function runDatabaseSmokeTest() {
   }
 }
 
-ipcMain.handle('auth:status', event => ({
+ipcMain.handle('auth:status', event => {
+  assertTrustedFrame(event)
+  return ({
   configured: database.prepare('SELECT COUNT(*) AS count FROM local_users').get().count > 0,
   authenticated: authenticatedSenders.has(event.sender.id)
-}))
+  })
+})
 ipcMain.handle('auth:setup', (event, credentials) => {
+  assertTrustedFrame(event)
   if (database.prepare('SELECT COUNT(*) AS count FROM local_users').get().count > 0) throw new Error('Initial account already exists')
   const username = String(credentials?.username || '').trim()
   const password = String(credentials?.password || '')
-  if (!/^[a-zA-Z0-9_.-]{3,32}$/.test(username)) throw new Error('Username must be 3-32 characters')
+  if (username.length > 32 || !/^[a-zA-Z0-9_.-]{3,32}$/.test(username)) throw new Error('Username must be 3-32 characters')
   if (password.length < 12 || password.length > 128) throw new Error('Password must be at least 12 characters')
   const salt = crypto.randomBytes(16)
   const hash = crypto.scryptSync(password, salt, 64)
@@ -168,12 +184,13 @@ ipcMain.handle('auth:setup', (event, credentials) => {
   return { authenticated: true, username, role: 'owner' }
 })
 ipcMain.handle('auth:login', (event, credentials) => {
+  assertTrustedFrame(event)
   const now = Date.now()
   const attempts = loginAttempts.get(event.sender.id) || { count: 0, resetAt: now + 15 * 60 * 1000 }
   if (now > attempts.resetAt) { attempts.count = 0; attempts.resetAt = now + 15 * 60 * 1000 }
   if (attempts.count >= 5) throw new Error('Too many attempts. Restart the app after 15 minutes.')
-  const username = String(credentials?.username || '').trim()
-  const password = String(credentials?.password || '')
+  const username = String(credentials?.username || '').trim().slice(0, 32)
+  const password = String(credentials?.password || '').slice(0, 128)
   const user = database.prepare('SELECT id, username, password_hash, password_salt, role FROM local_users WHERE username = ? COLLATE NOCASE').get(username)
   const salt = user ? Buffer.from(user.password_salt, 'hex') : Buffer.alloc(16)
   const expected = user ? Buffer.from(user.password_hash, 'hex') : Buffer.alloc(64)
@@ -189,13 +206,15 @@ ipcMain.handle('auth:login', (event, credentials) => {
   return { authenticated: true, username: user.username, role: user.role }
 })
 ipcMain.handle('auth:logout', event => {
+  assertTrustedFrame(event)
   authenticatedSenders.delete(event.sender.id)
   return true
 })
 ipcMain.handle('auth:change-password', (event, credentials) => {
+  assertTrustedFrame(event)
   if (!authenticatedSenders.has(event.sender.id)) throw new Error('Authentication required')
-  const currentPassword = String(credentials?.currentPassword || '')
-  const newPassword = String(credentials?.newPassword || '')
+  const currentPassword = String(credentials?.currentPassword || '').slice(0, 128)
+  const newPassword = String(credentials?.newPassword || '').slice(0, 128)
   if (newPassword.length < 12 || newPassword.length > 128) throw new Error('New password must be at least 12 characters')
   const user = database.prepare('SELECT id, password_hash, password_salt FROM local_users ORDER BY id LIMIT 1').get()
   if (!user) throw new Error('Local owner account not found')
@@ -348,6 +367,19 @@ app.whenReady().then(() => {
     return
   }
   createWindow()
+  app.on('web-contents-created', (_event, contents) => {
+    contents.on('will-navigate', (navigationEvent, targetUrl) => {
+      let allowed = false
+      try {
+        const target = new URL(targetUrl)
+        allowed = app.isPackaged
+          ? target.protocol === 'file:' && target.pathname.endsWith('/dist/index.html')
+          : target.origin === 'http://127.0.0.1:5173'
+      } catch {}
+      if (!allowed) navigationEvent.preventDefault()
+    })
+    contents.setWindowOpenHandler(() => ({ action: 'deny' }))
+  })
   app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow() })
 })
 app.on('before-quit', () => { if (database) database.close() })
