@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Activity, CalendarDays, Users, Wallet, Plus, Search, ShieldCheck, X, Stethoscope, FileText, Eye, Save, PanelLeftClose, PanelLeftOpen, Printer, UserRound, CircleUserRound, CreditCard, UsersRound, LockKeyhole, KeyRound, ChevronLeft } from 'lucide-react'
 
 const today = () => { const date = new Date(); const offset = date.getTimezoneOffset(); return new Date(date.getTime() - offset * 60000).toISOString().slice(0, 10) }
@@ -18,6 +18,28 @@ export default function App() {
   const [clinic, setClinic] = useState(() => read('redro-medix-clinic', { name: 'عيادتي الطبية', phone: '', address: '', specialty: '', logo: '' }))
   const [tab, setTab] = useState('overview')
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
+  const sidebarPillRef = useRef(null)
+  useEffect(() => {
+    const handleShortcut = event => {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'b') {
+        event.preventDefault()
+        setSidebarCollapsed(value => !value)
+      }
+    }
+    window.addEventListener('keydown', handleShortcut)
+    return () => window.removeEventListener('keydown', handleShortcut)
+  }, [])
+  const moveSidebarPill = event => {
+    if (!sidebarPillRef.current || window.matchMedia('(max-width: 700px)').matches) return
+    const item = event.currentTarget
+    const navElement = item.parentElement
+    const navRect = navElement.getBoundingClientRect()
+    const itemRect = item.getBoundingClientRect()
+    sidebarPillRef.current.style.transform = `translateY(${itemRect.top - navRect.top + navElement.scrollTop}px)`
+    sidebarPillRef.current.style.height = `${itemRect.height}px`
+    sidebarPillRef.current.style.opacity = '1'
+  }
+  const hideSidebarPill = () => { if (sidebarPillRef.current) sidebarPillRef.current.style.opacity = '0' }
   const [search, setSearch] = useState('')
   const [modal, setModal] = useState('')
   const [notice, setNotice] = useState('')
@@ -198,7 +220,7 @@ export default function App() {
     ...(detailDraft.visits || []).map(item => ({ ...item, activityType: 'visit', activityDate: item.date, activityLabel: 'زيارة', activityTitle: item.complaint, activityMeta: item.diagnosis || 'سجل زيارة' }))
   ].sort((a, b) => String(b.activityDate || '').localeCompare(String(a.activityDate || ''))).slice(0, 12) : []
   return <div className="shell" dir="rtl">
-    <aside className={`sidebar${sidebarCollapsed ? " collapsed" : ""}`}><div className="brand">{clinic.logo?<img className="brand-clinic-logo" src={clinic.logo} alt="شعار العيادة"/>:<span className="mark">R</span>}<div><b>{clinic.name || "REDRO"}</b><small>MEDIX</small></div><button type="button" className="sidebar-toggle" onClick={()=>setSidebarCollapsed(value=>!value)} aria-label={sidebarCollapsed?"توسيع القائمة":"طي القائمة"} title={sidebarCollapsed?"توسيع القائمة":"طي القائمة"}>{sidebarCollapsed?<PanelLeftOpen size={17}/>:<PanelLeftClose size={17}/>}</button></div><div className="clinic"><Stethoscope size={19}/><span><b>{clinic.name || "عيادتي الطبية"}</b><small>{clinic.specialty || "نظام الإدارة المحلي"}</small></span></div><p className="nav-title">القائمة الرئيسية</p><nav>{nav.map(([id,label,Icon])=><button key={id} className={tab===id?'active':''} onClick={()=>setTab(id)}><Icon size={18}/>{label}</button>)}</nav><div className="side-foot"><span className="online-dot"/> يعمل محلياً على هذا الجهاز</div></aside>
+    <aside className={`sidebar${sidebarCollapsed ? " collapsed" : ""}`}><div className="brand">{clinic.logo?<img className="brand-clinic-logo" src={clinic.logo} alt="شعار العيادة"/>:<span className="mark">R</span>}<div><b>{clinic.name || "REDRO"}</b><small>MEDIX</small></div><button type="button" className="sidebar-toggle" onClick={()=>setSidebarCollapsed(value=>!value)} aria-label={sidebarCollapsed?"توسيع القائمة":"طي القائمة"} title={sidebarCollapsed?"توسيع القائمة":"طي القائمة"}>{sidebarCollapsed?<PanelLeftOpen size={17}/>:<PanelLeftClose size={17}/>}</button></div><div className="clinic"><Stethoscope size={19}/><span><b>{clinic.name || "عيادتي الطبية"}</b><small>{clinic.specialty || "نظام الإدارة المحلي"}</small></span></div><p className="nav-title">القائمة الرئيسية</p><nav onMouseLeave={hideSidebarPill}><div ref={sidebarPillRef} className="glass-pill" aria-hidden="true"/>{nav.map(([id,label,Icon])=><button key={id} type="button" className={tab===id?'active':''} onClick={()=>setTab(id)} onMouseEnter={moveSidebarPill}><Icon size={18}/><span className="sidebar-label">{label}</span></button>)}</nav><div className="side-foot"><span className="online-dot"/> يعمل محلياً على هذا الجهاز</div></aside>
     <main><header><div><small>نظام إدارة العيادات</small><h1>{nav.find(x=>x[0]===tab)?.[1]}</h1></div><span className="date">{new Date().toLocaleDateString('ar-SY',{weekday:'long',day:'numeric',month:'long'})}</span></header>
     {tab==='overview'&&<section className="content"><div className="hero"><div><span>منصة REDRO الطبية</span><h2>إدارة عيادتك، بصورة أوضح.</h2><p>تابع المرضى والمواعيد والحسابات من لوحة واحدة.</p></div><Activity size={48}/></div><div className="stats"><Stat icon={Users} label="المرضى" value={patients.length}/><Stat icon={CalendarDays} label="مواعيد اليوم" value={appointmentSummary.today}/><Stat icon={Wallet} label="الإيرادات" value={money(income)}/><Stat icon={Activity} label="المصروفات" value={money(expenses)}/></div><div className="columns"><div className="panel"><div className="panel-head"><h3>مواعيد اليوم</h3><button onClick={()=>{setAppointmentDate(today());setAppointmentStatus('all');setTab('appointments')}}>عرض الجدول ←</button></div>{appointments.filter(a=>a.date===today()).sort((a,b)=>(a.time||'').localeCompare(b.time||'')).slice(0,6).map(a=><div className="line" key={a.id}><b>{a.patient}</b><span>{a.time} · {a.status||'مؤكد'}</span></div>)}{!appointmentSummary.today&&<Empty>لا توجد مواعيد لهذا اليوم.</Empty>}</div><div className="panel"><h3>ملخص المواعيد</h3><div className="appointment-mini-stats"><div><b>{appointmentSummary.confirmed}</b><span>مؤكد</span></div><div><b>{appointmentSummary.completed}</b><span>مكتمل</span></div><div><b>{appointmentSummary.cancelled}</b><span>ملغي</span></div></div><h3 className="quick-actions-title">إجراءات سريعة</h3><button className="quick" onClick={()=>setModal('patient')}><Users/> إضافة مريض جديد <Plus/></button><button className="quick" onClick={()=>setModal(patients.length?'appointment':'patient')}><CalendarDays/> {patients.length?'حجز موعد':'أضف مريضاً قبل الحجز'} <Plus/></button><button className="quick" onClick={()=>setModal('transaction')}><Wallet/> تسجيل حركة مالية <Plus/></button></div></div><div className="privacy"><ShieldCheck/><span><b>خصوصية محلية</b><small>في هذه النسخة التجريبية تُحفظ البيانات في متصفح هذا الجهاز فقط.</small></span></div></section>}
     {tab==='patients'&&<section className="content"><div className="section-head"><div><h2>ملفات المرضى</h2><p>إدارة بيانات المرضى المسجلة محلياً</p></div><button className="primary" onClick={()=>setModal('patient')}><Plus size={17}/> إضافة مريض</button></div><div className="search"><Search/><input value={search} onChange={e=>setSearch(e.target.value)} placeholder="ابحث بالاسم أو الهاتف"/></div><div className="panel table-wrap"><table><thead><tr><th>الاسم</th><th>الهاتف</th><th>العمر</th><th>تاريخ التسجيل</th><th>الملف</th></tr></thead><tbody>{filtered.map(p=><tr key={p.id}><td>{p.name}</td><td>{p.phone||'—'}</td><td>{p.age||'—'}</td><td>{p.created}</td><td><button className="table-action" onClick={()=>openPatient(p)}><Eye size={15}/> عرض الملف</button></td></tr>)}</tbody></table>{!filtered.length&&<Empty>لا توجد نتائج.</Empty>}</div></section>}
