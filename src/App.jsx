@@ -12,6 +12,45 @@ const STORAGE_DEFAULTS = {
   'redro-medix-employees': [],
   'redro-medix-clinic': { name: 'عيادتي الطبية', phone: '', address: '', specialty: '', logo: '' }
 }
+
+const BACKUP_FORMAT = 'REDRO_MEDIX_ENCRYPTED_BACKUP'
+const BACKUP_ITERATIONS = 310000
+async function deriveBackupKey(password, salt) {
+  const material = await crypto.subtle.importKey('raw', new TextEncoder().encode(password), 'PBKDF2', false, ['deriveKey'])
+  return crypto.subtle.deriveKey(
+    { name: 'PBKDF2', salt, iterations: BACKUP_ITERATIONS, hash: 'SHA-256' },
+    material,
+    { name: 'AES-GCM', length: 256 },
+    false,
+    ['encrypt', 'decrypt']
+  )
+}
+async function encryptBackup(payload, password) {
+  const salt = crypto.getRandomValues(new Uint8Array(16))
+  const iv = crypto.getRandomValues(new Uint8Array(12))
+  const key = await deriveBackupKey(password, salt)
+  const plaintext = new TextEncoder().encode(JSON.stringify(payload))
+  const ciphertext = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, plaintext)
+  const toBase64 = bytes => btoa(String.fromCharCode(...bytes))
+  return {
+    format: BACKUP_FORMAT,
+    version: 1,
+    cipher: 'AES-256-GCM',
+    kdf: 'PBKDF2-SHA-256',
+    iterations: BACKUP_ITERATIONS,
+    salt: toBase64(salt),
+    iv: toBase64(iv),
+    ciphertext: toBase64(new Uint8Array(ciphertext))
+  }
+}
+async function decryptBackup(envelope, password) {
+  if (!envelope || envelope.format !== BACKUP_FORMAT || envelope.version !== 1 || envelope.cipher !== 'AES-256-GCM' || envelope.kdf !== 'PBKDF2-SHA-256' || envelope.iterations !== BACKUP_ITERATIONS) throw new Error('نسخة احتياطية مشفرة غير مدعومة')
+  const fromBase64 = value => Uint8Array.from(atob(value), character => character.charCodeAt(0))
+  const key = await deriveBackupKey(password, fromBase64(envelope.salt))
+  const plaintext = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: fromBase64(envelope.iv) }, key, fromBase64(envelope.ciphertext))
+  return JSON.parse(new TextDecoder().decode(plaintext))
+}
+
 const read = (key, fallback) => {
   try { const value = localStorage.getItem(key); return value ? JSON.parse(value) : fallback }
   catch { return fallback }
@@ -234,7 +273,17 @@ function MedixApp({ role = 'owner' }) {
     const reader = new FileReader()
     reader.onload = async () => {
       try {
-        const data = JSON.parse(reader.result)
+        const envelope = JSON.parse(reader.result)
+        let data
+        if (envelope?.format === BACKUP_FORMAT) {
+          const backupPassword = window.prompt('أدخل كلمة مرور النسخة الاحتياطية لفك التشفير:')
+          if (backupPassword === null) return
+          if (!backupPassword) throw new Error('يجب إدخال كلمة مرور النسخة الاحتياطية')
+          data = await decryptBackup(envelope, backupPassword)
+        } else {
+          if (!window.confirm('هذه نسخة قديمة غير مشفرة. قد تحتوي على بيانات مرضى بصيغة مقروءة. هل تريد استيرادها؟')) return
+          data = envelope
+        }
         if (!data || data.app !== 'REDRO Medix' || !Array.isArray(data.patients) || !Array.isArray(data.appointments) || !Array.isArray(data.transactions)) throw new Error('invalid')
         if (!window.confirm('سيؤدي الاستيراد إلى استبدال البيانات الحالية على هذا الجهاز. هل تريد المتابعة؟')) return
         const next = {
@@ -255,19 +304,38 @@ function MedixApp({ role = 'owner' }) {
         setDocuments(next['redro-medix-documents'])
         setEmployees(next['redro-medix-employees'])
         setClinic(next['redro-medix-clinic'])
-        notify('تم استيراد النسخة الاحتياطية بنجاح')
+        notify('تم فك تشفير النسخة واستيرادها بنجاح')
       } catch (error) {
         console.error('REDRO Medix backup import failed:', error)
-        notify('تعذر استيراد النسخة الاحتياطية. لم يتم اعتماد التغييرات.')
+        notify('تعذر فك التشفير أو استيراد النسخة. تحقق من كلمة المرور وسلامة الملف.')
       }
     }
     reader.onerror = () => notify('تعذرت قراءة ملف النسخة الاحتياطية')
     reader.readAsText(file)
   }
-  const exportData = () => {
-    const blob = new Blob([JSON.stringify({ app: 'REDRO Medix', clinic, patients, appointments, transactions, documents, employees }, null, 2)], { type: 'application/json' })
-    const url = URL.createObjectURL(blob); const link = document.createElement('a')
-    link.href = url; link.download = 'redro-medix-backup.json'; link.click(); URL.revokeObjectURL(url)
+  const exportData = async () => {
+    try {
+      if (!crypto?.subtle) throw new Error('التشفير غير متاح في هذا الجهاز')
+      const backupPassword = window.prompt('أنشئ كلمة مرور للنسخة الاحتياطية (12 محرفاً على الأقل):')
+      if (backupPassword === null) return
+      if (backupPassword.length < 12) { notify('كلمة مرور النسخة يجب أن تتكون من 12 محرفاً على الأقل'); return }
+      const confirmation = window.prompt('أعد إدخال كلمة مرور النسخة الاحتياطية للتأكيد:')
+      if (confirmation === null) return
+      if (confirmation !== backupPassword) { notify('كلمتا المرور غير متطابقتين'); return }
+      const payload = { app: 'REDRO Medix', version: 2, exportedAt: new Date().toISOString(), clinic, patients, appointments, transactions, documents, employees }
+      const encrypted = await encryptBackup(payload, backupPassword)
+      const blob = new Blob([JSON.stringify(encrypted)], { type: 'application/vnd.redro.medix-backup+json' })
+      const url = URL.createObjectURL(blob)
+      const link = document.createElement('a')
+      link.href = url
+      link.download = 'redro-medix-encrypted-backup.redromedix'
+      link.click()
+      URL.revokeObjectURL(url)
+      notify('تم إنشاء نسخة احتياطية مشفرة AES-256-GCM')
+    } catch (error) {
+      console.error('REDRO Medix backup export failed:', error)
+      notify('تعذر إنشاء النسخة الاحتياطية المشفرة')
+    }
   }
 
   const saveClinicSettings = event => {
@@ -361,7 +429,7 @@ function MedixApp({ role = 'owner' }) {
       {settingsTab==='integrations'&&<div className="settings-cards">{[['الخادم','لا يوجد خادم متصل حالياً.'],['التخزين السحابي','البيانات محفوظة في المتصفح فقط.'],['واجهات API','التكاملات غير مفعّلة في هذه النسخة.']].filter(x=>(x[0]+' '+x[1]).includes(settingsSearch)).map(([title,desc])=><div className="settings-card"><div><h3>{title}</h3><p>{desc}</p><span className="status-pill neutral">غير متصل</span></div><button className="table-action" type="button" disabled>غير متاح</button></div>)}</div>}
       {settingsTab==='audit'&&<div className="settings-panel"><div className="settings-section-head"><h3>سجل النشاط</h3><p>آخر 100 عملية تغيير أو استيراد أو تصدير مسجلة محلياً على هذا الجهاز.</p></div>{auditLoading?<div className="settings-empty">جارٍ تحميل سجل النشاط…</div>:auditLogs.length===0?<div className="settings-empty"><FileText size={24}/><b>لا توجد أحداث مسجلة بعد</b><span>ستظهر هنا عمليات تعديل البيانات والنسخ الاحتياطي.</span></div>:<div className="audit-list">{auditLogs.map(item=><article className="audit-row" key={item.id}><div className="audit-mark"><FileText size={16}/></div><div className="audit-copy"><b>{item.summary}</b><span>{item.actorUsername ? item.actorUsername + ' · ' : ''}{item.entity} · {item.action}{item.entityId ? ' · #' + item.entityId : ''}</span></div><time>{new Date(item.createdAt).toLocaleString('ar-SY')}</time></article>)}</div>}</div>}
       <div className="settings-mobile-signout"><button type="button" onClick={()=>{setTab('overview');notify('تمت العودة إلى الرئيسية')}}>العودة إلى الرئيسية</button></div>
-      <div className="settings-local-backup"><div><h3>النسخ الاحتياطي المحلي</h3><p>صدّر بياناتك أو استعد نسخة محفوظة سابقاً.</p></div><button className="primary" onClick={exportData}>تصدير JSON</button><label className="table-action backup-import">استيراد نسخة<input type="file" accept=".json,application/json" onChange={importData}/></label></div>
+      <div className="settings-local-backup"><div><h3>النسخ الاحتياطي المحلي</h3><p>صدّر بياناتك أو استعد نسخة محفوظة سابقاً.</p></div><button className="primary" onClick={exportData}>تصدير نسخة مشفرة</button><label className="table-action backup-import">استيراد نسخة<input type="file" accept=".redromedix,.json,application/json" onChange={importData}/></label></div>
     </section>}
     {notice&&<div className="toast">{notice}</div>}
     {selectedPatient&&<div className="backdrop" onClick={e=>e.target===e.currentTarget&&setSelectedPatient(null)}><form className="modal patient-modal" onSubmit={savePatientDetails}><div className="modal-head"><div><small className="profile-kicker">ملف المريض</small><h2>{selectedPatient.name}</h2></div><button type="button" onClick={()=>setSelectedPatient(null)}><X/></button></div><div className="profile-summary"><div><small>العمر</small><b>{selectedPatient.age || '—'}</b></div><div><small>الهاتف</small><b>{selectedPatient.phone || '—'}</b></div><div><small>تاريخ التسجيل</small><b>{selectedPatient.created || '—'}</b></div></div><div className="patient-activity"><div className="visit-heading"><h3>النشاط المرتبط بالملف</h3><span>مواعيد وسندات ومستندات</span></div><div className="patient-activity-summary"><div><b>{appointments.filter(a=>String(a.patientId)===String(selectedPatient.id)).length}</b><span>مواعيد</span></div><div><b>{transactions.filter(t=>String(t.patientId)===String(selectedPatient.id)).length}</b><span>حركات مالية</span></div><div><b>{documents.filter(d=>String(d.patientId)===String(selectedPatient.id)).length}</b><span>مستندات</span></div></div><div className="patient-activity-actions"><button type="button" className="table-action" onClick={()=>{setSelectedPatient(null);setModal('appointment')}}><CalendarDays size={15}/> حجز موعد</button><button type="button" className="table-action" onClick={()=>{setSelectedPatient(null);setModal('transaction')}}><Wallet size={15}/> تسجيل حركة</button><button type="button" className="table-action" onClick={()=>{setSelectedPatient(null);setModal('document')}}><FileText size={15}/> إضافة مستند</button></div><div className="patient-activity-list">{patientActivityRows.map(item=><article className="patient-activity-item" key={item.activityType+'-'+item.id}><div><span className={'activity-kind activity-'+item.activityType}>{item.activityLabel}</span><b>{item.activityTitle}</b><small>{item.activityMeta}</small></div><time>{item.activityDate||'—'}</time>{item.activityType==='transaction'&&<button type="button" className="table-action" onClick={()=>setReceipt(item)}>السند</button>}{item.activityType==='document'&&<button type="button" className="table-action" onClick={()=>downloadDocument(item)}>تنزيل</button>}</article>)}{!appointments.some(a=>String(a.patientId)===String(selectedPatient.id))&&!transactions.some(t=>String(t.patientId)===String(selectedPatient.id))&&!documents.some(d=>String(d.patientId)===String(selectedPatient.id))&&!(detailDraft.visits||[]).length&&<p className="visit-empty">لا يوجد نشاط مرتبط بهذا الملف حتى الآن.</p>}</div></div><label>ملاحظات طبية تجريبية<textarea value={detailDraft.notes} onChange={e=>setDetailDraft({...detailDraft,notes:e.target.value})} rows="4" placeholder="أدخل ملاحظات الملف هنا"/></label><label>الحساسية المعروفة<textarea value={detailDraft.allergies} onChange={e=>setDetailDraft({...detailDraft,allergies:e.target.value})} rows="2" placeholder="لا توجد بيانات مسجلة"/></label><label>جهة اتصال للطوارئ<input value={detailDraft.emergencyContact} onChange={e=>setDetailDraft({...detailDraft,emergencyContact:e.target.value})} placeholder="الاسم ورقم التواصل"/></label><section className="visit-section"><div className="visit-heading"><h3>سجل الزيارات</h3><span>{detailDraft.visits?.length || 0} زيارة</span></div><div className="visit-editor"><label>تاريخ الزيارة<input type="date" value={visitDraft.date} onChange={e=>setVisitDraft({...visitDraft,date:e.target.value})}/></label><label>سبب الزيارة<input value={visitDraft.complaint} onChange={e=>setVisitDraft({...visitDraft,complaint:e.target.value})} placeholder="سبب المراجعة"/></label><label>التشخيص أو التقييم<input value={visitDraft.diagnosis} onChange={e=>setVisitDraft({...visitDraft,diagnosis:e.target.value})} placeholder="اختياري"/></label><label>الخطة والمتابعة<textarea rows="2" value={visitDraft.plan} onChange={e=>setVisitDraft({...visitDraft,plan:e.target.value})} placeholder="ملاحظات المتابعة"/></label><button type="button" className="visit-add" onClick={addVisitToDraft}><Plus size={15}/> إضافة الزيارة للمسودة</button></div><div className="visit-list">{(detailDraft.visits || []).map(v=><article className="visit-card" key={v.id}><div className="visit-card-top"><b>{v.complaint}</b><time>{v.date}</time></div>{v.diagnosis&&<p><strong>التقييم:</strong> {v.diagnosis}</p>}{v.plan&&<p><strong>المتابعة:</strong> {v.plan}</p>}</article>)}{!detailDraft.visits?.length&&<p className="visit-empty">لا توجد زيارات مسجلة لهذا الملف.</p>}</div></section><p className="profile-warning">هذه مساحة تجريبية محلية وليست سجلاً طبياً معتمداً. لا تدخل بيانات مرضى حقيقية.</p><button className="primary submit" type="submit"><Save size={16}/> حفظ الملف</button></form></div>}
