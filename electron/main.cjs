@@ -148,7 +148,7 @@ function assertOwner(session) {
 }
 function employeeCollection() {
   const row = database.prepare("SELECT value FROM app_kv WHERE key = 'redro-medix-employees'").get()
-  try { return row ? JSON.parse(row.value) : [] } catch { return [] }
+  try { const value = row ? JSON.parse(row.value) : []; return Array.isArray(value) ? value : [] } catch { return [] }
 }
 function employeeRoleToAccountRole(role) {
   return ({ 'مدير العيادة':'manager', 'طبيب':'doctor', 'استقبال':'receptionist', 'محاسب':'accountant' })[role]
