@@ -5,7 +5,7 @@ const fs = require('node:fs')
 const Database = require('better-sqlite3')
 
 let database
-const authenticatedSenders = new Set()
+const authenticatedSenders = new Map()
 const loginAttempts = new Map()
 
 function assertTrustedFrame(event) {
@@ -22,8 +22,9 @@ function assertTrustedFrame(event) {
 function protectedHandle(channel, handler) {
   ipcMain.handle(channel, (event, ...args) => {
     assertTrustedFrame(event)
-    if (!authenticatedSenders.has(event.sender.id)) throw new Error('Authentication required')
-    return handler(event, ...args)
+    const session = authenticatedSenders.get(event.sender.id)
+    if (!session) throw new Error('Authentication required')
+    return handler(event, session, ...args)
   })
 }
 
@@ -67,6 +68,16 @@ function initDatabase() {
     role TEXT NOT NULL CHECK(role IN ('owner')),
     created_at TEXT NOT NULL
   );
+  CREATE TABLE IF NOT EXISTS employee_accounts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    employee_id TEXT NOT NULL UNIQUE,
+    username TEXT NOT NULL COLLATE NOCASE UNIQUE,
+    password_hash TEXT NOT NULL,
+    password_salt TEXT NOT NULL,
+    role TEXT NOT NULL CHECK(role IN ('manager','doctor','receptionist','accountant')),
+    active INTEGER NOT NULL DEFAULT 1 CHECK(active IN (0,1)),
+    created_at TEXT NOT NULL,
+  );
   CREATE TABLE IF NOT EXISTS audit_logs (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     user_id INTEGER,
@@ -107,6 +118,28 @@ function recordAudit(action, entity, entityId = '', summary = '') {
   const user = database.prepare('SELECT id FROM local_users ORDER BY id LIMIT 1').get()
   database.prepare('INSERT INTO audit_logs(user_id, action, entity, entity_id, summary, created_at) VALUES(?, ?, ?, ?, ?, ?)')
     .run(user?.id ?? null, action, entity, String(entityId ?? ''), String(summary).slice(0, 240), new Date().toISOString())
+}
+
+const ROLE_PERMISSIONS = {
+  owner: { read: ['patients','appointments','transactions','documents','employees','clinic'], write: ['patients','appointments','transactions','documents','employees','clinic'], admin: true },
+  manager: { read: ['patients','appointments','transactions','documents','employees','clinic'], write: ['patients','appointments','transactions','documents','employees','clinic'], admin: false },
+  doctor: { read: ['patients','appointments','documents','clinic'], write: ['patients','appointments','documents'], admin: false },
+  receptionist: { read: ['patients','appointments','clinic'], write: ['patients','appointments'], admin: false },
+  accountant: { read: ['patients','transactions','clinic'], write: ['transactions'], admin: false }
+}
+function assertPermission(session, collection, operation) {
+  const permissions = ROLE_PERMISSIONS[session.role]
+  if (!permissions || !permissions[operation]?.includes(collection)) throw new Error('Permission denied')
+}
+function assertOwner(session) {
+  if (session.role !== 'owner') throw new Error('Owner permission required')
+}
+function employeeCollection() {
+  const row = database.prepare("SELECT value FROM app_kv WHERE key = 'redro-medix-employees'").get()
+  try { return row ? JSON.parse(row.value) : [] } catch { return [] }
+}
+function employeeRoleToAccountRole(role) {
+  return ({ 'مدير العيادة':'manager', 'طبيب':'doctor', 'استقبال':'receptionist', 'محاسب':'accountant' })[role]
 }
 
 function assertTable(table) {
@@ -214,7 +247,8 @@ ipcMain.handle('auth:status', event => {
   assertTrustedFrame(event)
   return ({
   configured: database.prepare('SELECT COUNT(*) AS count FROM local_users').get().count > 0,
-  authenticated: authenticatedSenders.has(event.sender.id)
+  authenticated: authenticatedSenders.has(event.sender.id),
+  ...(authenticatedSenders.get(event.sender.id) || {})
   })
 })
 ipcMain.handle('auth:setup', (event, credentials) => {
@@ -231,7 +265,7 @@ ipcMain.handle('auth:setup', (event, credentials) => {
       .run(username, credentialsHash.hash, credentialsHash.salt, 'owner', new Date().toISOString())
   })
   create()
-  authenticatedSenders.add(event.sender.id)
+  authenticatedSenders.set(event.sender.id, { username, role: 'owner', userId: 1 })
   return { authenticated: true, username, role: 'owner' }
 })
 ipcMain.handle('auth:login', (event, credentials) => {
@@ -243,31 +277,79 @@ ipcMain.handle('auth:login', (event, credentials) => {
   const username = String(credentials?.username || '').trim()
   const password = String(credentials?.password || '')
   if (username.length > 32 || password.length > 128) throw new Error('Invalid username or password')
-  const user = database.prepare('SELECT id, username, password_hash, password_salt, role FROM local_users WHERE username = ? COLLATE NOCASE').get(username)
+  const owner = database.prepare('SELECT id, username, password_hash, password_salt, role FROM local_users WHERE username = ? COLLATE NOCASE').get(username)
+  const employeeAccount = owner ? null : database.prepare('SELECT id, employee_id, username, password_hash, password_salt, role, active FROM employee_accounts WHERE username = ? COLLATE NOCASE').get(username)
+  const account = owner || employeeAccount
   let valid = false
-  if (user) valid = verifyPassword(password, user.password_hash, user.password_salt)
+  if (account) valid = verifyPassword(password, account.password_hash, account.password_salt)
   else crypto.scryptSync(password, Buffer.alloc(16), 64)
-  if (!valid) {
+  if (!valid || (employeeAccount && !employeeAccount.active)) {
     attempts.count += 1
     loginAttempts.set(event.sender.id, attempts)
     throw new Error('Invalid username or password')
   }
+  if (employeeAccount) {
+    const employee = employeeCollection().find(item => String(item.id) === String(employeeAccount.employee_id))
+    if (!employee || employee.status === 'غير نشط' || employeeRoleToAccountRole(employee.role) !== employeeAccount.role) {
+      attempts.count += 1
+      loginAttempts.set(event.sender.id, attempts)
+      throw new Error('Invalid username or password')
+    }
+  }
   loginAttempts.delete(event.sender.id)
-  authenticatedSenders.add(event.sender.id)
-  return { authenticated: true, username: user.username, role: user.role }
+  authenticatedSenders.set(event.sender.id, { username: account.username, role: account.role, userId: account.id, employeeId: employeeAccount?.employee_id || null })
+  return { authenticated: true, username: account.username, role: account.role, employeeId: employeeAccount?.employee_id || null }
 })
 ipcMain.handle('auth:logout', event => {
   assertTrustedFrame(event)
   authenticatedSenders.delete(event.sender.id)
   return true
 })
+ipcMain.handle('team:list', (event) => {
+  assertTrustedFrame(event)
+  const session = authenticatedSenders.get(event.sender.id)
+  if (!session) throw new Error('Authentication required')
+  assertOwner(session)
+  return database.prepare('SELECT id, employee_id AS employeeId, username, role, active, created_at AS createdAt FROM employee_accounts ORDER BY id DESC').all()
+})
+ipcMain.handle('team:create', (event, input) => {
+  assertTrustedFrame(event)
+  const session = authenticatedSenders.get(event.sender.id)
+  if (!session) throw new Error('Authentication required')
+  assertOwner(session)
+  const employeeId = String(input?.employeeId || '')
+  const username = String(input?.username || '').trim()
+  const password = String(input?.password || '')
+  const role = String(input?.role || '')
+  if (!employeeId || !/^[a-zA-Z0-9_.-]{3,32}$/.test(username) || password.length < 12 || password.length > 128) throw new Error('Invalid account details')
+  if (!['manager','doctor','receptionist','accountant'].includes(role)) throw new Error('Unsupported employee role')
+  const employee = employeeCollection().find(item => String(item.id) === employeeId)
+  if (!employee || employee.status === 'غير نشط') throw new Error('Employee is missing or inactive')
+  if (employeeRoleToAccountRole(employee.role) !== role) throw new Error('Account role must match employee role')
+  const credentialsHash = hashPassword(password)
+  const result = database.prepare('INSERT INTO employee_accounts(employee_id, username, password_hash, password_salt, role, active, created_at) VALUES(?, ?, ?, ?, ?, 1, ?)')
+    .run(employeeId, username, credentialsHash.hash, credentialsHash.salt, role, new Date().toISOString())
+  recordAudit('create', 'employee_account', result.lastInsertRowid, 'إنشاء حساب دخول لموظف')
+  return { id: Number(result.lastInsertRowid), employeeId, username, role, active: 1 }
+})
+ipcMain.handle('team:set-active', (event, accountId, active) => {
+  assertTrustedFrame(event)
+  const session = authenticatedSenders.get(event.sender.id)
+  if (!session) throw new Error('Authentication required')
+  assertOwner(session)
+  if (!Number.isInteger(accountId) || accountId < 1 || typeof active !== 'boolean') throw new Error('Invalid account update')
+  database.prepare('UPDATE employee_accounts SET active = ? WHERE id = ?').run(active ? 1 : 0, accountId)
+  recordAudit(active ? 'enable' : 'disable', 'employee_account', accountId, active ? 'تفعيل حساب موظف' : 'تعطيل حساب موظف')
+  return true
+})
+
 ipcMain.handle('auth:change-password', (event, credentials) => {
   assertTrustedFrame(event)
   if (!authenticatedSenders.has(event.sender.id)) throw new Error('Authentication required')
   const currentPassword = String(credentials?.currentPassword || '')
   const newPassword = String(credentials?.newPassword || '')
   if (currentPassword.length > 128 || newPassword.length < 12 || newPassword.length > 128) throw new Error('New password must be at least 12 characters')
-  const user = database.prepare('SELECT id, password_hash, password_salt FROM local_users ORDER BY id LIMIT 1').get()
+  const session = authenticatedSenders.get(event.sender.id)\n  if (session.role !== 'owner') throw new Error('Only the owner can change this account password')\n  const user = database.prepare('SELECT id, password_hash, password_salt FROM local_users WHERE id = ?').get(session.userId)
   if (!user) throw new Error('Local owner account not found')
   if (!verifyPassword(currentPassword, user.password_hash, user.password_salt)) throw new Error('Current password is incorrect')
   const nextCredentials = hashPassword(newPassword)
@@ -280,15 +362,15 @@ const STORAGE_KEYS = new Set([
   'redro-medix-patients', 'redro-medix-appointments', 'redro-medix-transactions',
   'redro-medix-documents', 'redro-medix-employees', 'redro-medix-clinic'
 ])
-protectedHandle('storage:get-all', () => Object.fromEntries(
+protectedHandle('storage:get-all', (_event, session) => Object.fromEntries(
   database.prepare('SELECT key, value FROM app_kv').all()
-    .filter(row => STORAGE_KEYS.has(row.key))
+    .filter(row => STORAGE_KEYS.has(row.key) && ROLE_PERMISSIONS[session.role]?.read.includes(row.key.replace(/^redro-medix-/, '')))
     .map(row => [row.key, JSON.parse(row.value)])
 ))
-protectedHandle('storage:set-many', (_event, entries) => {
+protectedHandle('storage:set-many', (_event, session, entries) => {
   if (!entries || typeof entries !== 'object' || Array.isArray(entries)) throw new Error('Invalid storage payload')
   const normalized = Object.entries(entries).map(([key, value]) => {
-    if (!STORAGE_KEYS.has(key)) throw new Error('Unsupported storage key')
+    if (!STORAGE_KEYS.has(key)) throw new Error('Unsupported storage key')\n    assertPermission(session, key.replace(/^redro-medix-/, ''), 'write')
     const serialized = JSON.stringify(value)
     if (serialized === undefined) throw new Error('Invalid storage value')
     return [key, serialized]
@@ -305,7 +387,7 @@ protectedHandle('storage:set-many', (_event, entries) => {
   }
   return true
 })
-protectedHandle('storage:replace-all', (_event, entries) => {
+protectedHandle('storage:replace-all', (_event, session, entries) => {\n  assertOwner(session)
   if (!entries || typeof entries !== 'object' || Array.isArray(entries)) throw new Error('Invalid storage payload')
   const allowedKeys = new Set([
     'redro-medix-patients', 'redro-medix-appointments', 'redro-medix-transactions',
@@ -328,13 +410,13 @@ protectedHandle('storage:replace-all', (_event, entries) => {
   recordAudit('restore', 'settings', '', 'استبدال إعدادات التطبيق')
   return true
 })
-protectedHandle('storage:remove', (_event, key) => {
+protectedHandle('storage:remove', (_event, session, key) => {\n  assertOwner(session)
   if (typeof key !== 'string' || !/^redro-medix-[a-z-]+$/.test(key)) throw new Error('Invalid storage key')
   database.prepare('DELETE FROM app_kv WHERE key = ?').run(key)
   recordAudit('delete', 'settings', key, 'حذف إعداد محلي')
   return true
 })
-protectedHandle('storage:clear', () => {
+protectedHandle('storage:clear', (_event, session) => {\n  assertOwner(session)
   database.prepare("DELETE FROM app_kv WHERE key LIKE 'redro-medix-%'").run()
   recordAudit('delete', 'settings', '', 'مسح إعدادات التطبيق')
   return true
@@ -372,7 +454,7 @@ protectedHandle('db:clear', (_event, table) => {
   recordAudit('delete', table, '', 'مسح جميع السجلات')
   return true
 })
-protectedHandle('db:export-all', () => {
+protectedHandle('db:export-all', (_event, session) => {\n  assertOwner(session)
   recordAudit('export', 'backup', '', 'تصدير نسخة احتياطية')
   return ({
   app: 'REDRO Medix', version: 1, exportedAt: new Date().toISOString(),
@@ -382,7 +464,7 @@ protectedHandle('db:export-all', () => {
   documents: database.prepare('SELECT * FROM documents').all()
   })
 })
-protectedHandle('db:replace-all', (_event, payload) => {
+protectedHandle('db:replace-all', (_event, session, payload) => {\n  assertOwner(session)
   if (!payload || payload.app !== 'REDRO Medix' || !Array.isArray(payload.patients)) throw new Error('Invalid backup')
   const collections = ['patients','appointments','transactions','documents']
   for (const table of collections) if (payload[table] !== undefined && !Array.isArray(payload[table])) throw new Error('Invalid collection')
@@ -406,7 +488,7 @@ protectedHandle('db:replace-all', (_event, payload) => {
   return true
 })
 
-protectedHandle('db:audit', (_event, limit = 100) => {
+protectedHandle('db:audit', (_event, session, limit = 100) => {\n  assertOwner(session)
   const safeLimit = Math.max(1, Math.min(200, Number.isInteger(limit) ? limit : 100))
   return database.prepare('SELECT id, action, entity, entity_id AS entityId, summary, created_at AS createdAt FROM audit_logs ORDER BY id DESC LIMIT ?').all(safeLimit)
 })
