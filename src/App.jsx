@@ -212,18 +212,20 @@ function MedixApp({ role = 'owner' }) {
     }).finally(() => { if (active) setTeamLoading(false) })
     return () => { active = false }
   }, [role, tab])
-  const save = (key, value, setter) => {
-    if (!window.medixDB) {
-      localStorage.setItem(key, JSON.stringify(value))
+  const save = async (key, value, setter) => {
+    try {
+      if (!window.medixDB) {
+        localStorage.setItem(key, JSON.stringify(value))
+      } else {
+        await window.medixDB.storageSetMany({ [key]: value })
+      }
       setter(value)
-      return
+      return true
+    } catch (error) {
+      console.error('REDRO Medix data save failed:', error)
+      notify('تعذر حفظ التغيير. لم يتم اعتماد التعديل.')
+      return false
     }
-    window.medixDB.storageSetMany({ [key]: value }).then(() => {
-      setter(value)
-    }).catch(error => {
-      console.error('REDRO Medix SQLite save failed:', error)
-      setNotice('تعذر حفظ التغيير في قاعدة البيانات المحلية. لم يتم اعتماد التعديل.')
-    })
   }
   const income = transactions.filter(x => x.kind === 'income').reduce((s, x) => s + Number(x.amount), 0)
   const expenses = transactions.filter(x => x.kind === 'expense').reduce((s, x) => s + Number(x.amount), 0)
@@ -300,21 +302,24 @@ function MedixApp({ role = 'owner' }) {
     const timer = setInterval(checkAppointments, 30000)
     return () => clearInterval(timer)
   }, [appointments, notificationSettings.appointments])
-  const add = event => {
+  const add = async event => {
     event.preventDefault()
     const data = Object.fromEntries(new FormData(event.currentTarget))
-    if (modal === 'patient') save('redro-medix-patients', [...patients, { ...data, id: Date.now(), age: Number(data.age || 0), created: today() }], setPatients)
+    let saved = false
+    if (modal === 'patient') {
+      saved = await save('redro-medix-patients', [...patients, { ...data, id: Date.now(), age: Number(data.age || 0), created: today() }], setPatients)
+    }
     if (modal === 'employee') {
       const next = editingEmployee ? employees.map(item => item.id === editingEmployee.id ? { ...item, ...data } : item) : [...employees, { ...data, id: Date.now(), created: today() }]
-      save('redro-medix-employees', next, setEmployees)
-      setEditingEmployee(null)
+      saved = await save('redro-medix-employees', next, setEmployees)
+      if (saved) setEditingEmployee(null)
     }
     if (modal === 'appointment') {
       const patient = patients.find(p => String(p.id) === data.patientId)
       const record = { ...data, patientId: Number(data.patientId), patient: patient?.name || 'مريض', status: editingAppointment?.status || 'مؤكد' }
       const next = editingAppointment ? appointments.map(a => a.id === editingAppointment.id ? { ...a, ...record } : a) : [...appointments, { ...record, id: Date.now() }]
-      save('redro-medix-appointments', next, setAppointments)
-      setEditingAppointment(null)
+      saved = await save('redro-medix-appointments', next, setAppointments)
+      if (saved) setEditingAppointment(null)
     }
     if (modal === 'transaction') {
       const patient = patients.find(p => String(p.id) === data.patientId)
@@ -322,15 +327,25 @@ function MedixApp({ role = 'owner' }) {
       const total = Number(data.amount)
       const paidAmount = data.kind === 'income' ? Math.min(total, Math.max(0, Number(data.paidAmount || 0))) : total
       const record = { ...data, id, amount: total, paidAmount, balance: data.kind === 'income' ? Math.max(0, total - paidAmount) : 0, patientId: patient?.id || null, patient: patient?.name || '', invoiceNo: 'RM-' + String(id).slice(-8), dueDate: data.dueDate || '', description: (data.description || '').trim() }
-      save('redro-medix-transactions', [...transactions, record], setTransactions)
+      saved = await save('redro-medix-transactions', [...transactions, record], setTransactions)
     }
-    setModal(''); notify('تم حفظ البيانات على هذا الجهاز')
+    if (saved) { setModal(''); notify('تم حفظ البيانات على هذا الجهاز') }
   }
-  const changeAppointmentStatus = (id, status) => { save('redro-medix-appointments', appointments.map(a => a.id === id ? { ...a, status } : a), setAppointments); notify(status === 'ملغي' ? 'تم إلغاء الموعد' : 'تم تحديث حالة الموعد') }
+  const changeAppointmentStatus = async (id, status) => {
+    const saved = await save('redro-medix-appointments', appointments.map(a => a.id === id ? { ...a, status } : a), setAppointments)
+    if (saved) notify(status === 'ملغي' ? 'تم إلغاء الموعد' : 'تم تحديث حالة الموعد')
+  }
   const editAppointment = appointment => { setEditingAppointment(appointment); setModal('appointment') }
   const openPatient = patient => { setSelectedPatient(patient); setDetailDraft({ notes: patient.notes || '', allergies: patient.allergies || '', emergencyContact: patient.emergencyContact || '', visits: patient.visits || [] }); setVisitDraft({ date: today(), complaint: '', diagnosis: '', plan: '' }) }
   const addVisitToDraft = () => { if (!visitDraft.complaint.trim()) { notify('أدخل سبب الزيارة أولاً'); return } setDetailDraft(current => ({ ...current, visits: [{ ...visitDraft, id: Date.now() }, ...(current.visits || [])] })); setVisitDraft({ date: today(), complaint: '', diagnosis: '', plan: '' }); notify('أضيفت الزيارة إلى المسودة') }
-  const savePatientDetails = event => { event.preventDefault(); const updated = patients.map(p => p.id === selectedPatient.id ? { ...p, ...detailDraft } : p); save('redro-medix-patients', updated, setPatients); setSelectedPatient(null); notify('تم تحديث ملف المريض محلياً') }
+  const savePatientDetails = async event => {
+    event.preventDefault()
+    const updated = patients.map(p => p.id === selectedPatient.id ? { ...p, ...detailDraft } : p)
+    if (await save('redro-medix-patients', updated, setPatients)) {
+      setSelectedPatient(null)
+      notify('تم تحديث ملف المريض محلياً')
+    }
+  }
   const importData = event => {
     const file = event.target.files?.[0]
     event.target.value = ''
@@ -413,12 +428,14 @@ function MedixApp({ role = 'owner' }) {
     const form = event.currentTarget
     const next = { name: form.elements.name.value.trim(), phone: form.elements.phone.value.trim(), address: form.elements.address.value.trim(), specialty: form.elements.specialty.value.trim(), logo: clinic.logo || '' }
     const file = form.elements.logo.files?.[0]
-    const persist = value => { try { save('redro-medix-clinic', value, setClinic); notify('تم حفظ إعدادات العيادة') } catch { notify('تعذر الحفظ: مساحة التخزين غير كافية') } }
-    if (!file) { persist(next); return }
+    const persist = async value => {
+      if (await save('redro-medix-clinic', value, setClinic)) notify('تم حفظ إعدادات العيادة')
+    }
+    if (!file) { void persist(next); return }
     if (file.size > 350000) { notify('حجم الشعار يجب ألا يتجاوز 350 كيلوبايت'); return }
     if (!file.type.startsWith('image/')) { notify('يرجى اختيار صورة للشعار'); return }
     const reader = new FileReader()
-    reader.onload = () => persist({ ...next, logo: reader.result })
+    reader.onload = () => { void persist({ ...next, logo: reader.result }) }
     reader.onerror = () => notify('تعذرت قراءة صورة الشعار')
     reader.readAsDataURL(file)
   }
@@ -443,12 +460,14 @@ function MedixApp({ role = 'owner' }) {
     if (!file) { notify('اختر ملفاً أولاً'); return }
     if (file.size > 1500000) { notify('الحد الأقصى لحجم الملف 1.5 ميغابايت'); return }
     const reader = new FileReader()
-    reader.onload = () => {
+    reader.onload = async () => {
       const patientId = form.elements.patientId.value
       const patient = patients.find(p => String(p.id) === patientId)
       const item = { id: Date.now(), name: file.name, type: file.type || 'application/octet-stream', size: file.size, date: today(), patientId: patient?.id || null, patient: patient?.name || '', data: reader.result }
-      try { save('redro-medix-documents', [...documents, item], setDocuments); setModal(''); notify('تم حفظ المستند محلياً') }
-      catch { notify('مساحة التخزين المحلية غير كافية لهذا الملف') }
+      if (await save('redro-medix-documents', [...documents, item], setDocuments)) {
+        setModal('')
+        notify('تم حفظ المستند محلياً')
+      }
     }
     reader.onerror = () => notify('تعذرت قراءة الملف')
     reader.readAsDataURL(file)
@@ -456,13 +475,15 @@ function MedixApp({ role = 'owner' }) {
   const downloadDocument = doc => {
     const link = document.createElement('a'); link.href = doc.data; link.download = doc.name; link.click()
   }
-  const removeDocument = doc => {
+  const removeDocument = async doc => {
     if (!window.confirm('هل تريد حذف هذا المستند من الجهاز؟')) return
-    save('redro-medix-documents', documents.filter(item => item.id !== doc.id), setDocuments)
-    notify('تم حذف المستند')
+    if (await save('redro-medix-documents', documents.filter(item => item.id !== doc.id), setDocuments)) notify('تم حذف المستند')
   }
   const editEmployee = employee => { setEditingEmployee(employee); setModal('employee') }
-  const removeEmployee = employee => { if (!window.confirm('هل تريد حذف سجل هذا الموظف؟')) return; save('redro-medix-employees', employees.filter(item => item.id !== employee.id), setEmployees); notify('تم حذف سجل الموظف') }
+  const removeEmployee = async employee => {
+    if (!window.confirm('هل تريد حذف سجل هذا الموظف؟')) return
+    if (await save('redro-medix-employees', employees.filter(item => item.id !== employee.id), setEmployees)) notify('تم حذف سجل الموظف')
+  }
   const allNav = [['overview','الرئيسية',Activity],['patients','المرضى',Users],['appointments','المواعيد',CalendarDays],['employees','الموظفون',Users],['finance','المالية',Wallet],['documents','المستندات',FileText],['settings','الإعدادات',FileText],['account','حسابي',UserRound]]
   const roleTabs = { owner: allNav.map(item=>item[0]), manager: ['overview','patients','appointments','employees','finance','documents','account'], doctor: ['overview','patients','appointments','documents','account'], receptionist: ['overview','patients','appointments','account'], accountant: ['overview','finance','account'] }
   const nav = allNav.filter(item => (roleTabs[role] || ['overview']).includes(item[0]))
