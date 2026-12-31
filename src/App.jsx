@@ -31,18 +31,18 @@ export default function App() {
     const hydrate = async () => {
       try {
         let stored = await window.medixDB.storageGetAll()
-        if (!stored || Object.keys(stored).length === 0) {
-          const legacy = {}
-          for (const key of Object.keys(STORAGE_DEFAULTS)) {
-            const value = localStorage.getItem(key)
-            if (value !== null) {
-              try { legacy[key] = JSON.parse(value) } catch { /* ignore invalid legacy entry */ }
-            }
+        stored = stored && typeof stored === 'object' ? stored : {}
+        const legacyMissing = {}
+        for (const key of Object.keys(STORAGE_DEFAULTS)) {
+          if (Object.prototype.hasOwnProperty.call(stored, key)) continue
+          const value = localStorage.getItem(key)
+          if (value !== null) {
+            try { legacyMissing[key] = JSON.parse(value) } catch { /* ignore invalid legacy entry */ }
           }
-          if (Object.keys(legacy).length) {
-            await window.medixDB.storageSetMany(legacy)
-            stored = legacy
-          }
+        }
+        if (Object.keys(legacyMissing).length) {
+          await window.medixDB.storageSetMany(legacyMissing)
+          stored = { ...stored, ...legacyMissing }
         }
         if (!active) return
         const value = (key) => stored?.[key] ?? STORAGE_DEFAULTS[key]
