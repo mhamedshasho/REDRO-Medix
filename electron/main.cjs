@@ -23,7 +23,7 @@ function decodeAppData(value) {
   return safeStorage.decryptString(Buffer.from(encoded, 'base64'))
 }
 
-function migrateAppKvEncryption() {
+function migrateAppKvEncryption(encode = encodeAppData) {
   if (!safeStorage.isEncryptionAvailable()) {
     if (process.platform === 'win32') throw new Error('Windows data encryption is unavailable; database migration was stopped safely')
     return
@@ -34,7 +34,7 @@ function migrateAppKvEncryption() {
   const update = database.prepare('UPDATE app_kv SET value = ?, updatedAt = ? WHERE key = ?')
   const migrate = database.transaction(items => {
     const now = new Date().toISOString()
-    for (const row of items) update.run(encodeAppData(row.value), now, row.key)
+    for (const row of items) update.run(encode(row.value), now, row.key)
   })
   migrate(rows)
 }
@@ -259,17 +259,42 @@ function runDatabaseSmokeTest() {
     if (!encrypted.startsWith(APP_KV_ENCRYPTION_PREFIX) || decodeAppData(encrypted) !== encryptionMarker) {
       throw new Error('OS-backed local data encryption round-trip failed')
     }
-    const legacyKey = 'redro-medix-encryption-migration-test'
-    database.prepare('INSERT INTO app_kv(key, value, updatedAt) VALUES(?, ?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value, updatedAt=excluded.updatedAt')
-      .run(legacyKey, encryptionMarker, new Date().toISOString())
+    const legacyKeys = [
+      'redro-medix-encryption-migration-test-a',
+      'redro-medix-encryption-migration-test-b'
+    ]
+    const legacyValues = [encryptionMarker + '_A', encryptionMarker + '_B']
+    const writeLegacy = database.prepare('INSERT INTO app_kv(key, value, updatedAt) VALUES(?, ?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value, updatedAt=excluded.updatedAt')
+    legacyKeys.forEach((key, index) => writeLegacy.run(key, legacyValues[index], new Date().toISOString()))
     try {
+      let rollbackObserved = false
+      try {
+        let calls = 0
+        migrateAppKvEncryption(value => {
+          calls += 1
+          if (calls === 2) throw new Error('Injected encryption failure for rollback test')
+          return encodeAppData(value)
+        })
+      } catch (error) {
+        rollbackObserved = error.message === 'Injected encryption failure for rollback test'
+      }
+      if (!rollbackObserved) throw new Error('Encryption migration did not propagate the injected failure')
+      const afterFailedMigration = database.prepare('SELECT key, value FROM app_kv WHERE key IN (?, ?) ORDER BY key').all(...legacyKeys)
+      if (afterFailedMigration.length !== 2 || afterFailedMigration.some((row, index) => row.value !== legacyValues[legacyKeys.indexOf(row.key)])) {
+        throw new Error('Encryption migration rollback left partially migrated data')
+      }
+
       migrateAppKvEncryption()
-      const migrated = database.prepare('SELECT value FROM app_kv WHERE key = ?').get(legacyKey)?.value
-      if (!migrated?.startsWith(APP_KV_ENCRYPTION_PREFIX) || decodeAppData(migrated) !== encryptionMarker) {
-        throw new Error('Legacy local data encryption migration failed')
+      const migratedRows = database.prepare('SELECT key, value FROM app_kv WHERE key IN (?, ?)').all(...legacyKeys)
+      if (migratedRows.length !== 2) throw new Error('Legacy migration did not preserve every row')
+      for (const row of migratedRows) {
+        const index = legacyKeys.indexOf(row.key)
+        if (!row.value.startsWith(APP_KV_ENCRYPTION_PREFIX) || decodeAppData(row.value) !== legacyValues[index]) {
+          throw new Error('Legacy local data encryption migration failed')
+        }
       }
     } finally {
-      database.prepare('DELETE FROM app_kv WHERE key = ?').run(legacyKey)
+      database.prepare('DELETE FROM app_kv WHERE key IN (?, ?)').run(...legacyKeys)
     }
   }
 
