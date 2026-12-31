@@ -3,6 +3,10 @@ const { contextBridge, ipcRenderer } = require('electron')
 const invoke = (channel, ...args) => ipcRenderer.invoke(channel, ...args)
 
 contextBridge.exposeInMainWorld('medixDB', {
+  storageGetAll: () => invoke('storage:get-all'),
+  storageSetMany: entries => invoke('storage:set-many', entries),
+  storageRemove: key => invoke('storage:remove', key),
+  storageClear: () => invoke('storage:clear'),
   count: table => invoke('db:count', table),
   all: (table, order, direction) => invoke('db:all', table, order, direction),
   add: (table, record) => invoke('db:add', table, record),
