@@ -141,6 +141,28 @@ ipcMain.handle('storage:set-many', (_event, entries) => {
   save(entries)
   return true
 })
+ipcMain.handle('storage:replace-all', (_event, entries) => {
+  if (!entries || typeof entries !== 'object' || Array.isArray(entries)) throw new Error('Invalid storage payload')
+  const allowedKeys = new Set([
+    'redro-medix-patients', 'redro-medix-appointments', 'redro-medix-transactions',
+    'redro-medix-documents', 'redro-medix-employees', 'redro-medix-clinic'
+  ])
+  const normalized = []
+  for (const [key, value] of Object.entries(entries)) {
+    if (!allowedKeys.has(key)) throw new Error('Unsupported storage key')
+    const serialized = JSON.stringify(value)
+    if (serialized === undefined) throw new Error('Invalid storage value')
+    normalized.push([key, serialized])
+  }
+  const replace = database.transaction(items => {
+    database.prepare("DELETE FROM app_kv WHERE key LIKE 'redro-medix-%'").run()
+    const write = database.prepare('INSERT INTO app_kv(key, value, updatedAt) VALUES(?, ?, ?)')
+    const now = new Date().toISOString()
+    for (const [key, value] of items) write.run(key, value, now)
+  })
+  replace(normalized)
+  return true
+})
 ipcMain.handle('storage:remove', (_event, key) => {
   if (typeof key !== 'string' || !/^redro-medix-[a-z-]+$/.test(key)) throw new Error('Invalid storage key')
   database.prepare('DELETE FROM app_kv WHERE key = ?').run(key)
