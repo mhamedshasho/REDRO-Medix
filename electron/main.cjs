@@ -354,6 +354,21 @@ ipcMain.handle('team:create', (event, input) => {
   recordAudit('create', 'employee_account', result.lastInsertRowid, 'إنشاء حساب دخول لموظف', session)
   return { id: Number(result.lastInsertRowid), employeeId, username, role, active: 1 }
 })
+ipcMain.handle('team:sync-role', (event, accountId) => {
+  assertTrustedFrame(event)
+  const session = authenticatedSenders.get(event.sender.id)
+  if (!session) throw new Error('Authentication required')
+  assertOwner(session)
+  if (!Number.isInteger(accountId) || accountId < 1) throw new Error('Invalid account')
+  const account = database.prepare('SELECT employee_id FROM employee_accounts WHERE id = ?').get(accountId)
+  if (!account) throw new Error('Employee account not found')
+  const employee = employeeCollection().find(item => String(item.id) === String(account.employee_id))
+  const role = employee && employeeRoleToAccountRole(employee.role)
+  if (!role) throw new Error('Employee role is not supported')
+  database.prepare('UPDATE employee_accounts SET role = ?, active = ? WHERE id = ?').run(role, employee.status === 'غير نشط' ? 0 : 1, accountId)
+  recordAudit('update', 'employee_account', accountId, 'مزامنة صلاحية حساب الموظف', session)
+  return { role, active: employee.status === 'غير نشط' ? 0 : 1 }
+})
 ipcMain.handle('team:set-active', (event, accountId, active) => {
   assertTrustedFrame(event)
   const session = authenticatedSenders.get(event.sender.id)
