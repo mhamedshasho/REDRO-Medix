@@ -365,9 +365,9 @@ ipcMain.handle('team:sync-role', (event, accountId) => {
   const employee = employeeCollection().find(item => String(item.id) === String(account.employee_id))
   const role = employee && employeeRoleToAccountRole(employee.role)
   if (!role) throw new Error('Employee role is not supported')
-  database.prepare('UPDATE employee_accounts SET role = ?, active = ? WHERE id = ?').run(role, employee.status === 'غير نشط' ? 0 : 1, accountId)
+  database.prepare('UPDATE employee_accounts SET role = ? WHERE id = ?').run(role, accountId)
   recordAudit('update', 'employee_account', accountId, 'مزامنة صلاحية حساب الموظف', session)
-  return { role, active: employee.status === 'غير نشط' ? 0 : 1 }
+  return { role }
 })
 ipcMain.handle('team:set-active', (event, accountId, active) => {
   assertTrustedFrame(event)
