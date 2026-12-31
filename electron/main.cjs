@@ -366,7 +366,6 @@ app.whenReady().then(() => {
     }
     return
   }
-  createWindow()
   app.on('web-contents-created', (_event, contents) => {
     contents.on('will-navigate', (navigationEvent, targetUrl) => {
       let allowed = false
@@ -380,6 +379,7 @@ app.whenReady().then(() => {
     })
     contents.setWindowOpenHandler(() => ({ action: 'deny' }))
   })
+  createWindow()
   app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow() })
 })
 app.on('before-quit', () => { if (database) database.close() })
