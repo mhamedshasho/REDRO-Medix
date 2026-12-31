@@ -194,21 +194,34 @@ export default function App() {
     event.target.value = ''
     if (!file) return
     const reader = new FileReader()
-    reader.onload = () => {
+    reader.onload = async () => {
       try {
         const data = JSON.parse(reader.result)
         if (!data || data.app !== 'REDRO Medix' || !Array.isArray(data.patients) || !Array.isArray(data.appointments) || !Array.isArray(data.transactions)) throw new Error('invalid')
         if (!window.confirm('سيؤدي الاستيراد إلى استبدال البيانات الحالية على هذا الجهاز. هل تريد المتابعة؟')) return
-        const nextDocuments = Array.isArray(data.documents) ? data.documents : []
-        const nextClinic = data.clinic && typeof data.clinic === 'object' ? data.clinic : { name: 'عيادتي الطبية', phone: '', address: '', specialty: '', logo: '' }
-        save('redro-medix-patients', data.patients, setPatients)
-        save('redro-medix-appointments', data.appointments, setAppointments)
-        save('redro-medix-transactions', data.transactions, setTransactions)
-        save('redro-medix-documents', nextDocuments, setDocuments)
-        save('redro-medix-employees', Array.isArray(data.employees) ? data.employees : [], setEmployees)
-        save('redro-medix-clinic', nextClinic, setClinic)
+        const next = {
+          'redro-medix-patients': data.patients,
+          'redro-medix-appointments': data.appointments,
+          'redro-medix-transactions': data.transactions,
+          'redro-medix-documents': Array.isArray(data.documents) ? data.documents : [],
+          'redro-medix-employees': Array.isArray(data.employees) ? data.employees : [],
+          'redro-medix-clinic': data.clinic && typeof data.clinic === 'object' && !Array.isArray(data.clinic)
+            ? data.clinic
+            : { name: 'عيادتي الطبية', phone: '', address: '', specialty: '', logo: '' }
+        }
+        if (window.medixDB) await window.medixDB.storageReplaceAll(next)
+        for (const [key, value] of Object.entries(next)) localStorage.setItem(key, JSON.stringify(value))
+        setPatients(next['redro-medix-patients'])
+        setAppointments(next['redro-medix-appointments'])
+        setTransactions(next['redro-medix-transactions'])
+        setDocuments(next['redro-medix-documents'])
+        setEmployees(next['redro-medix-employees'])
+        setClinic(next['redro-medix-clinic'])
         notify('تم استيراد النسخة الاحتياطية بنجاح')
-      } catch { notify('الملف غير صالح أو ليس نسخة REDRO Medix احتياطية') }
+      } catch (error) {
+        console.error('REDRO Medix backup import failed:', error)
+        notify('تعذر استيراد النسخة الاحتياطية. لم يتم اعتماد التغييرات.')
+      }
     }
     reader.onerror = () => notify('تعذرت قراءة ملف النسخة الاحتياطية')
     reader.readAsText(file)
