@@ -1,10 +1,44 @@
-const { app, BrowserWindow, ipcMain } = require('electron')
+const { app, BrowserWindow, ipcMain, safeStorage } = require('electron')
 const crypto = require('node:crypto')
 const path = require('node:path')
 const fs = require('node:fs')
 const Database = require('better-sqlite3')
 
 let database
+const APP_KV_ENCRYPTION_PREFIX = 'redro-medix:safe-storage:v1:'
+
+function encodeAppData(value) {
+  if (!safeStorage.isEncryptionAvailable()) {
+    if (process.platform === 'win32') throw new Error('Windows data encryption is unavailable; refusing to save clinic data')
+    return value
+  }
+  return APP_KV_ENCRYPTION_PREFIX + safeStorage.encryptString(String(value)).toString('base64')
+}
+
+function decodeAppData(value) {
+  if (typeof value !== 'string') throw new Error('Invalid stored data')
+  if (!value.startsWith(APP_KV_ENCRYPTION_PREFIX)) return value
+  if (!safeStorage.isEncryptionAvailable()) throw new Error('Windows data decryption is unavailable')
+  const encoded = value.slice(APP_KV_ENCRYPTION_PREFIX.length)
+  return safeStorage.decryptString(Buffer.from(encoded, 'base64'))
+}
+
+function migrateAppKvEncryption() {
+  if (!safeStorage.isEncryptionAvailable()) {
+    if (process.platform === 'win32') throw new Error('Windows data encryption is unavailable; database migration was stopped safely')
+    return
+  }
+  const rows = database.prepare('SELECT key, value FROM app_kv').all()
+    .filter(row => !row.value.startsWith(APP_KV_ENCRYPTION_PREFIX))
+  if (!rows.length) return
+  const update = database.prepare('UPDATE app_kv SET value = ?, updatedAt = ? WHERE key = ?')
+  const migrate = database.transaction(items => {
+    const now = new Date().toISOString()
+    for (const row of items) update.run(encodeAppData(row.value), now, row.key)
+  })
+  migrate(rows)
+}
+
 const authenticatedSenders = new Map()
 const loginAttempts = new Map()
 
@@ -109,6 +143,7 @@ function initDatabase() {
   } else {
     Object.values(TABLE_SQL).forEach(sql => database.exec(sql))
   }
+  migrateAppKvEncryption()
 }
 
 function hashPassword(password, salt = crypto.randomBytes(16)) {
@@ -148,7 +183,7 @@ function assertOwner(session) {
 }
 function employeeCollection() {
   const row = database.prepare("SELECT value FROM app_kv WHERE key = 'redro-medix-employees'").get()
-  try { const value = row ? JSON.parse(row.value) : []; return Array.isArray(value) ? value : [] } catch { return [] }
+  try { const value = row ? JSON.parse(decodeAppData(row.value)) : []; return Array.isArray(value) ? value : [] } catch { return [] }
 }
 function employeeRoleToAccountRole(role) {
   return ({ 'مدير العيادة':'manager', 'طبيب':'doctor', 'استقبال':'receptionist', 'محاسب':'accountant' })[role]
@@ -218,6 +253,26 @@ function runDatabaseSmokeTest() {
     if (authUserId) database.prepare('DELETE FROM local_users WHERE id = ?').run(authUserId)
   }
 
+  if (safeStorage.isEncryptionAvailable()) {
+    const encryptionMarker = 'REDRO_ENCRYPTION_TEST_' + Date.now()
+    const encrypted = encodeAppData(encryptionMarker)
+    if (!encrypted.startsWith(APP_KV_ENCRYPTION_PREFIX) || decodeAppData(encrypted) !== encryptionMarker) {
+      throw new Error('OS-backed local data encryption round-trip failed')
+    }
+    const legacyKey = 'redro-medix-encryption-migration-test'
+    database.prepare('INSERT INTO app_kv(key, value, updatedAt) VALUES(?, ?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value, updatedAt=excluded.updatedAt')
+      .run(legacyKey, encryptionMarker, new Date().toISOString())
+    try {
+      migrateAppKvEncryption()
+      const migrated = database.prepare('SELECT value FROM app_kv WHERE key = ?').get(legacyKey)?.value
+      if (!migrated?.startsWith(APP_KV_ENCRYPTION_PREFIX) || decodeAppData(migrated) !== encryptionMarker) {
+        throw new Error('Legacy local data encryption migration failed')
+      }
+    } finally {
+      database.prepare('DELETE FROM app_kv WHERE key = ?').run(legacyKey)
+    }
+  }
+
   const marker = `REDRO_SMOKE_${Date.now()}`
   const now = new Date().toISOString()
   const key = 'redro-medix-smoke-test'
@@ -244,9 +299,9 @@ function runDatabaseSmokeTest() {
 
     const savedValue = { marker, patientId, appointmentId, transactionId, documentId }
     database.prepare('INSERT INTO app_kv(key, value, updatedAt) VALUES(?, ?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value, updatedAt=excluded.updatedAt')
-      .run(key, JSON.stringify(savedValue), now)
+      .run(key, encodeAppData(JSON.stringify(savedValue)), now)
 
-    const loaded = JSON.parse(database.prepare('SELECT value FROM app_kv WHERE key = ?').get(key).value)
+    const loaded = JSON.parse(decodeAppData(database.prepare('SELECT value FROM app_kv WHERE key = ?').get(key).value))
     if (loaded.marker !== marker) throw new Error('SQLite key/value persistence check failed')
     if (database.prepare('SELECT fullName FROM patients WHERE id = ?').get(patientId)?.fullName !== marker) throw new Error('Patient insert/read check failed')
     if (database.prepare('SELECT patientId FROM appointments WHERE id = ?').get(appointmentId)?.patientId !== patientId) throw new Error('Appointment relation check failed')
@@ -423,7 +478,7 @@ const STORAGE_KEYS = new Set([
 protectedHandle('storage:get-all', (_event, session) => Object.fromEntries(
   database.prepare('SELECT key, value FROM app_kv').all()
     .filter(row => STORAGE_KEYS.has(row.key) && ROLE_PERMISSIONS[session.role]?.read.includes(row.key.replace(/^redro-medix-/, '')))
-    .map(row => [row.key, JSON.parse(row.value)])
+    .map(row => [row.key, JSON.parse(decodeAppData(row.value))])
 ))
 protectedHandle('storage:set-many', (_event, session, entries) => {
   if (!entries || typeof entries !== 'object' || Array.isArray(entries)) throw new Error('Invalid storage payload')
@@ -432,7 +487,7 @@ protectedHandle('storage:set-many', (_event, session, entries) => {
     assertPermission(session, key.replace(/^redro-medix-/, ''), 'write')
     const serialized = JSON.stringify(value)
     if (serialized === undefined) throw new Error('Invalid storage value')
-    return [key, serialized]
+    return [key, encodeAppData(serialized)]
   })
   const write = database.prepare('INSERT INTO app_kv(key, value, updatedAt) VALUES(?, ?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value, updatedAt=excluded.updatedAt')
   const save = database.transaction(items => {
@@ -458,7 +513,7 @@ protectedHandle('storage:replace-all', (_event, session, entries) => {
     if (!allowedKeys.has(key)) throw new Error('Unsupported storage key')
     const serialized = JSON.stringify(value)
     if (serialized === undefined) throw new Error('Invalid storage value')
-    normalized.push([key, serialized])
+    normalized.push([key, encodeAppData(serialized)])
   }
   const replace = database.transaction(items => {
     database.prepare("DELETE FROM app_kv WHERE key LIKE 'redro-medix-%'").run()
