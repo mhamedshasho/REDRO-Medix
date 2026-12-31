@@ -265,7 +265,8 @@ ipcMain.handle('auth:setup', (event, credentials) => {
       .run(username, credentialsHash.hash, credentialsHash.salt, 'owner', new Date().toISOString())
   })
   create()
-  authenticatedSenders.set(event.sender.id, { username, role: 'owner', userId: 1 })
+  const owner = database.prepare('SELECT id FROM local_users WHERE username = ? COLLATE NOCASE').get(username)
+  authenticatedSenders.set(event.sender.id, { username, role: 'owner', userId: owner.id })
   return { authenticated: true, username, role: 'owner' }
 })
 ipcMain.handle('auth:login', (event, credentials) => {
@@ -349,7 +350,9 @@ ipcMain.handle('auth:change-password', (event, credentials) => {
   const currentPassword = String(credentials?.currentPassword || '')
   const newPassword = String(credentials?.newPassword || '')
   if (currentPassword.length > 128 || newPassword.length < 12 || newPassword.length > 128) throw new Error('New password must be at least 12 characters')
-  const session = authenticatedSenders.get(event.sender.id)\n  if (session.role !== 'owner') throw new Error('Only the owner can change this account password')\n  const user = database.prepare('SELECT id, password_hash, password_salt FROM local_users WHERE id = ?').get(session.userId)
+  const session = authenticatedSenders.get(event.sender.id)
+  if (session.role !== 'owner') throw new Error('Only the owner can change this account password')
+  const user = database.prepare('SELECT id, password_hash, password_salt FROM local_users WHERE id = ?').get(session.userId)
   if (!user) throw new Error('Local owner account not found')
   if (!verifyPassword(currentPassword, user.password_hash, user.password_salt)) throw new Error('Current password is incorrect')
   const nextCredentials = hashPassword(newPassword)
@@ -370,7 +373,8 @@ protectedHandle('storage:get-all', (_event, session) => Object.fromEntries(
 protectedHandle('storage:set-many', (_event, session, entries) => {
   if (!entries || typeof entries !== 'object' || Array.isArray(entries)) throw new Error('Invalid storage payload')
   const normalized = Object.entries(entries).map(([key, value]) => {
-    if (!STORAGE_KEYS.has(key)) throw new Error('Unsupported storage key')\n    assertPermission(session, key.replace(/^redro-medix-/, ''), 'write')
+    if (!STORAGE_KEYS.has(key)) throw new Error('Unsupported storage key')
+    assertPermission(session, key.replace(/^redro-medix-/, ''), 'write')
     const serialized = JSON.stringify(value)
     if (serialized === undefined) throw new Error('Invalid storage value')
     return [key, serialized]
@@ -387,7 +391,8 @@ protectedHandle('storage:set-many', (_event, session, entries) => {
   }
   return true
 })
-protectedHandle('storage:replace-all', (_event, session, entries) => {\n  assertOwner(session)
+protectedHandle('storage:replace-all', (_event, session, entries) => {
+  assertOwner(session)
   if (!entries || typeof entries !== 'object' || Array.isArray(entries)) throw new Error('Invalid storage payload')
   const allowedKeys = new Set([
     'redro-medix-patients', 'redro-medix-appointments', 'redro-medix-transactions',
@@ -410,23 +415,27 @@ protectedHandle('storage:replace-all', (_event, session, entries) => {\n  assert
   recordAudit('restore', 'settings', '', 'استبدال إعدادات التطبيق')
   return true
 })
-protectedHandle('storage:remove', (_event, session, key) => {\n  assertOwner(session)
+protectedHandle('storage:remove', (_event, session, key) => {
+  assertOwner(session)
   if (typeof key !== 'string' || !/^redro-medix-[a-z-]+$/.test(key)) throw new Error('Invalid storage key')
   database.prepare('DELETE FROM app_kv WHERE key = ?').run(key)
   recordAudit('delete', 'settings', key, 'حذف إعداد محلي')
   return true
 })
-protectedHandle('storage:clear', (_event, session) => {\n  assertOwner(session)
+protectedHandle('storage:clear', (_event, session) => {
+  assertOwner(session)
   database.prepare("DELETE FROM app_kv WHERE key LIKE 'redro-medix-%'").run()
   recordAudit('delete', 'settings', '', 'مسح إعدادات التطبيق')
   return true
 })
 protectedHandle('db:count', (_event, session, table) => {
   assertTable(table)
+  assertPermission(session, table, 'read')
   return database.prepare(`SELECT COUNT(*) AS count FROM "${table}"`).get().count
 })
 protectedHandle('db:all', (_event, session, table, order = 'id', direction = 'ASC') => {
   assertTable(table)
+  assertPermission(session, table, 'read')
   const allowed = {
     patients: ['id','fullName','createdAt'], appointments: ['id','date','time'],
     transactions: ['id','date'], documents: ['id','createdAt']
@@ -436,25 +445,29 @@ protectedHandle('db:all', (_event, session, table, order = 'id', direction = 'AS
   return database.prepare(`SELECT * FROM "${table}" ORDER BY "${order}" ${dir}`).all()
 })
 protectedHandle('db:add', (_event, session, table, record) => {
+  assertPermission(session, table, 'write')
   const saved = insertRecord(table, record)
   recordAudit('create', table, saved.id, 'إضافة سجل جديد')
   return saved
 })
 protectedHandle('db:bulk-add', (_event, session, table, records) => {
   assertTable(table)
+  assertPermission(session, table, 'write')
   if (!Array.isArray(records)) throw new Error('Expected an array')
   const saved = database.transaction(items => items.map(record => insertRecord(table, record)))(records)
   recordAudit('create', table, '', `إضافة ${saved.length} سجل`)
   return saved
 })
 protectedHandle('db:clear', (_event, session, table) => {
+  assertOwner(session)
   assertTable(table)
   database.prepare(`DELETE FROM "${table}"`).run()
   database.prepare("DELETE FROM sqlite_sequence WHERE name = ?").run(table)
   recordAudit('delete', table, '', 'مسح جميع السجلات')
   return true
 })
-protectedHandle('db:export-all', (_event, session) => {\n  assertOwner(session)
+protectedHandle('db:export-all', (_event, session) => {
+  assertOwner(session)
   recordAudit('export', 'backup', '', 'تصدير نسخة احتياطية')
   return ({
   app: 'REDRO Medix', version: 1, exportedAt: new Date().toISOString(),
@@ -464,7 +477,8 @@ protectedHandle('db:export-all', (_event, session) => {\n  assertOwner(session)
   documents: database.prepare('SELECT * FROM documents').all()
   })
 })
-protectedHandle('db:replace-all', (_event, session, payload) => {\n  assertOwner(session)
+protectedHandle('db:replace-all', (_event, session, payload) => {
+  assertOwner(session)
   if (!payload || payload.app !== 'REDRO Medix' || !Array.isArray(payload.patients)) throw new Error('Invalid backup')
   const collections = ['patients','appointments','transactions','documents']
   for (const table of collections) if (payload[table] !== undefined && !Array.isArray(payload[table])) throw new Error('Invalid collection')
@@ -488,7 +502,8 @@ protectedHandle('db:replace-all', (_event, session, payload) => {\n  assertOwner
   return true
 })
 
-protectedHandle('db:audit', (_event, session, limit = 100) => {\n  assertOwner(session)
+protectedHandle('db:audit', (_event, session, limit = 100) => {
+  assertOwner(session)
   const safeLimit = Math.max(1, Math.min(200, Number.isInteger(limit) ? limit : 100))
   return database.prepare('SELECT id, action, entity, entity_id AS entityId, summary, created_at AS createdAt FROM audit_logs ORDER BY id DESC LIMIT ?').all(safeLimit)
 })
