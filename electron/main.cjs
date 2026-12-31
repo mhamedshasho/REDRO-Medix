@@ -33,7 +33,7 @@ function initDatabase() {
   database.pragma('journal_mode = WAL')
   database.pragma('foreign_keys = ON')
   database.pragma('busy_timeout = 5000')
-  database.exec(`CREATE TABLE IF NOT EXISTS schema_migrations (
+  database.exec(`CREATE TABLE IF NOT EXISTS app_kv (key TEXT PRIMARY KEY, value TEXT NOT NULL, updatedAt TEXT NOT NULL);\n  CREATE TABLE IF NOT EXISTS schema_migrations (
     version INTEGER PRIMARY KEY, appliedAt TEXT NOT NULL
   )`)
   const applied = database.prepare('SELECT version FROM schema_migrations WHERE version = 1').get()
@@ -73,6 +73,28 @@ function insertRecord(table, record) {
   return { ...clean, id: Number(result.lastInsertRowid) }
 }
 
+ipcMain.handle('storage:get-all', () => Object.fromEntries(database.prepare('SELECT key, value FROM app_kv').all().map(row => [row.key, JSON.parse(row.value)])))
+ipcMain.handle('storage:set-many', (_event, entries) => {
+  if (!entries || typeof entries !== 'object' || Array.isArray(entries)) throw new Error('Invalid storage payload')
+  const write = database.prepare('INSERT INTO app_kv(key, value, updatedAt) VALUES(?, ?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value, updatedAt=excluded.updatedAt')
+  const save = database.transaction(items => {
+    for (const [key, value] of Object.entries(items)) {
+      if (!/^redro-medix-[a-z-]+$/.test(key)) continue
+      write.run(key, JSON.stringify(value), new Date().toISOString())
+    }
+  })
+  save(entries)
+  return true
+})
+ipcMain.handle('storage:remove', (_event, key) => {
+  if (typeof key !== 'string' || !/^redro-medix-[a-z-]+$/.test(key)) throw new Error('Invalid storage key')
+  database.prepare('DELETE FROM app_kv WHERE key = ?').run(key)
+  return true
+})
+ipcMain.handle('storage:clear', () => {
+  database.prepare("DELETE FROM app_kv WHERE key LIKE 'redro-medix-%'").run()
+  return true
+})
 ipcMain.handle('db:count', (_event, table) => {
   assertTable(table)
   return database.prepare(`SELECT COUNT(*) AS count FROM "${table}"`).get().count
