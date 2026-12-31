@@ -3,6 +3,10 @@ const { contextBridge, ipcRenderer } = require('electron')
 const invoke = (channel, ...args) => ipcRenderer.invoke(channel, ...args)
 
 contextBridge.exposeInMainWorld('medixDB', {
+  authStatus: () => invoke('auth:status'),
+  authSetup: credentials => invoke('auth:setup', credentials),
+  authLogin: credentials => invoke('auth:login', credentials),
+  authLogout: () => invoke('auth:logout'),
   storageGetAll: () => invoke('storage:get-all'),
   storageSetMany: entries => invoke('storage:set-many', entries),
   storageReplaceAll: entries => invoke('storage:replace-all', entries),
