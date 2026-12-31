@@ -6,8 +6,8 @@ export function getUpcomingAppointmentReminders(appointments, now = Date.now(), 
 
     // Accept only real calendar dates and 24-hour HH:mm times. JavaScript Date
     // otherwise normalizes invalid values such as 25:90 into another date.
-    if (!/^\\d{4}-\\d{2}-\\d{2}$/.test(appointment.date)) return []
-    if (!/^\\d{2}:\\d{2}$/.test(appointment.time)) return []
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(appointment.date)) return []
+    if (!/^\d{2}:\d{2}$/.test(appointment.time)) return []
     const [year, month, day] = appointment.date.split('-').map(Number)
     const [hour, minute] = appointment.time.split(':').map(Number)
     const calendarDate = new Date(year, month - 1, day)
