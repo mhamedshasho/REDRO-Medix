@@ -376,7 +376,7 @@ ipcMain.handle('team:set-active', (event, accountId, active) => {
   assertOwner(session)
   if (!Number.isInteger(accountId) || accountId < 1 || typeof active !== 'boolean') throw new Error('Invalid account update')
   database.prepare('UPDATE employee_accounts SET active = ? WHERE id = ?').run(active ? 1 : 0, accountId)
-  recordAudit(active ? 'enable' : 'disable', 'employee_account', accountId, active ? 'تفعيل حساب موظف' : 'تعطيل حساب موظف', session.userId)
+  recordAudit(active ? 'enable' : 'disable', 'employee_account', accountId, active ? 'تفعيل حساب موظف' : 'تعطيل حساب موظف', session)
   return true
 })
 
@@ -396,7 +396,7 @@ ipcMain.handle('auth:change-password', (event, credentials) => {
   const table = session.role === 'owner' ? 'local_users' : 'employee_accounts'
   database.prepare('UPDATE ' + table + ' SET password_hash = ?, password_salt = ? WHERE id = ?')
     .run(nextCredentials.hash, nextCredentials.salt, user.id)
-  recordAudit('update', 'account_password', user.id, 'تغيير كلمة مرور الحساب', session.userId)
+  recordAudit('update', 'account_password', user.id, 'تغيير كلمة مرور الحساب', session)
   return true
 })
 
@@ -426,7 +426,7 @@ protectedHandle('storage:set-many', (_event, session, entries) => {
   save(normalized)
   for (const [key] of normalized) {
     const entity = key.replace(/^redro-medix-/, '')
-    recordAudit('update', entity, '', 'تحديث بيانات ' + entity, session.userId)
+    recordAudit('update', entity, '', 'تحديث بيانات ' + entity, session)
   }
   return true
 })
@@ -451,20 +451,20 @@ protectedHandle('storage:replace-all', (_event, session, entries) => {
     for (const [key, value] of items) write.run(key, value, now)
   })
   replace(normalized)
-  recordAudit('restore', 'settings', '', 'استبدال إعدادات التطبيق', session.userId)
+  recordAudit('restore', 'settings', '', 'استبدال إعدادات التطبيق', session)
   return true
 })
 protectedHandle('storage:remove', (_event, session, key) => {
   assertOwner(session)
   if (typeof key !== 'string' || !/^redro-medix-[a-z-]+$/.test(key)) throw new Error('Invalid storage key')
   database.prepare('DELETE FROM app_kv WHERE key = ?').run(key)
-  recordAudit('delete', 'settings', key, 'حذف إعداد محلي', session.userId)
+  recordAudit('delete', 'settings', key, 'حذف إعداد محلي', session)
   return true
 })
 protectedHandle('storage:clear', (_event, session) => {
   assertOwner(session)
   database.prepare("DELETE FROM app_kv WHERE key LIKE 'redro-medix-%'").run()
-  recordAudit('delete', 'settings', '', 'مسح إعدادات التطبيق', session.userId)
+  recordAudit('delete', 'settings', '', 'مسح إعدادات التطبيق', session)
   return true
 })
 protectedHandle('db:count', (_event, session, table) => {
@@ -486,7 +486,7 @@ protectedHandle('db:all', (_event, session, table, order = 'id', direction = 'AS
 protectedHandle('db:add', (_event, session, table, record) => {
   assertPermission(session, table, 'write')
   const saved = insertRecord(table, record)
-  recordAudit('create', table, saved.id, 'إضافة سجل جديد', session.userId)
+  recordAudit('create', table, saved.id, 'إضافة سجل جديد', session)
   return saved
 })
 protectedHandle('db:bulk-add', (_event, session, table, records) => {
@@ -494,7 +494,7 @@ protectedHandle('db:bulk-add', (_event, session, table, records) => {
   assertPermission(session, table, 'write')
   if (!Array.isArray(records)) throw new Error('Expected an array')
   const saved = database.transaction(items => items.map(record => insertRecord(table, record)))(records)
-  recordAudit('create', table, '', `إضافة ${saved.length} سجل`, session.userId)
+  recordAudit('create', table, '', `إضافة ${saved.length} سجل`, session)
   return saved
 })
 protectedHandle('db:clear', (_event, session, table) => {
@@ -502,12 +502,12 @@ protectedHandle('db:clear', (_event, session, table) => {
   assertTable(table)
   database.prepare(`DELETE FROM "${table}"`).run()
   database.prepare("DELETE FROM sqlite_sequence WHERE name = ?").run(table)
-  recordAudit('delete', table, '', 'مسح جميع السجلات', session.userId)
+  recordAudit('delete', table, '', 'مسح جميع السجلات', session)
   return true
 })
 protectedHandle('db:export-all', (_event, session) => {
   assertOwner(session)
-  recordAudit('export', 'backup', '', 'تصدير نسخة احتياطية', session.userId)
+  recordAudit('export', 'backup', '', 'تصدير نسخة احتياطية', session)
   return ({
   app: 'REDRO Medix', version: 1, exportedAt: new Date().toISOString(),
   patients: database.prepare('SELECT * FROM patients').all(),
@@ -537,7 +537,7 @@ protectedHandle('db:replace-all', (_event, session, payload) => {
     }
   })
   replace()
-  recordAudit('restore', 'backup', '', 'استعادة نسخة احتياطية', session.userId)
+  recordAudit('restore', 'backup', '', 'استعادة نسخة احتياطية', session)
   return true
 })
 
