@@ -1,9 +1,19 @@
 const { app, BrowserWindow, ipcMain } = require('electron')
+const crypto = require('node:crypto')
 const path = require('node:path')
 const fs = require('node:fs')
 const Database = require('better-sqlite3')
 
 let database
+const authenticatedSenders = new Set()
+const loginAttempts = new Map()
+
+function protectedHandle(channel, handler) {
+  ipcMain.handle(channel, (event, ...args) => {
+    if (!authenticatedSenders.has(event.sender.id)) throw new Error('Authentication required')
+    return handler(event, ...args)
+  })
+}
 
 const TABLES = new Set(['patients', 'appointments', 'transactions', 'documents'])
 const TABLE_SQL = {
@@ -36,6 +46,14 @@ function initDatabase() {
   database.exec(`CREATE TABLE IF NOT EXISTS app_kv (key TEXT PRIMARY KEY, value TEXT NOT NULL, updatedAt TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS schema_migrations (
     version INTEGER PRIMARY KEY, appliedAt TEXT NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS local_users (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    username TEXT NOT NULL COLLATE NOCASE UNIQUE,
+    password_hash TEXT NOT NULL,
+    password_salt TEXT NOT NULL,
+    role TEXT NOT NULL CHECK(role IN ('owner')),
+    created_at TEXT NOT NULL
   )`)
   const applied = database.prepare('SELECT version FROM schema_migrations WHERE version = 1').get()
   if (!applied) {
@@ -128,16 +146,63 @@ function runDatabaseSmokeTest() {
   }
 }
 
+ipcMain.handle('auth:status', event => ({
+  configured: database.prepare('SELECT COUNT(*) AS count FROM local_users').get().count > 0,
+  authenticated: authenticatedSenders.has(event.sender.id)
+}))
+ipcMain.handle('auth:setup', (event, credentials) => {
+  if (database.prepare('SELECT COUNT(*) AS count FROM local_users').get().count > 0) throw new Error('Initial account already exists')
+  const username = String(credentials?.username || '').trim()
+  const password = String(credentials?.password || '')
+  if (!/^[a-zA-Z0-9_.-]{3,32}$/.test(username)) throw new Error('Username must be 3-32 characters')
+  if (password.length < 12 || password.length > 128) throw new Error('Password must be at least 12 characters')
+  const salt = crypto.randomBytes(16)
+  const hash = crypto.scryptSync(password, salt, 64)
+  const create = database.transaction(() => {
+    if (database.prepare('SELECT COUNT(*) AS count FROM local_users').get().count > 0) throw new Error('Initial account already exists')
+    database.prepare('INSERT INTO local_users(username, password_hash, password_salt, role, created_at) VALUES(?, ?, ?, ?, ?)')
+      .run(username, hash.toString('hex'), salt.toString('hex'), 'owner', new Date().toISOString())
+  })
+  create()
+  authenticatedSenders.add(event.sender.id)
+  return { authenticated: true, username, role: 'owner' }
+})
+ipcMain.handle('auth:login', (event, credentials) => {
+  const now = Date.now()
+  const attempts = loginAttempts.get(event.sender.id) || { count: 0, resetAt: now + 15 * 60 * 1000 }
+  if (now > attempts.resetAt) { attempts.count = 0; attempts.resetAt = now + 15 * 60 * 1000 }
+  if (attempts.count >= 5) throw new Error('Too many attempts. Restart the app after 15 minutes.')
+  const username = String(credentials?.username || '').trim()
+  const password = String(credentials?.password || '')
+  const user = database.prepare('SELECT id, username, password_hash, password_salt, role FROM local_users WHERE username = ? COLLATE NOCASE').get(username)
+  const salt = user ? Buffer.from(user.password_salt, 'hex') : Buffer.alloc(16)
+  const expected = user ? Buffer.from(user.password_hash, 'hex') : Buffer.alloc(64)
+  const actual = crypto.scryptSync(password, salt, 64)
+  const valid = user && expected.length === actual.length && crypto.timingSafeEqual(expected, actual)
+  if (!valid) {
+    attempts.count += 1
+    loginAttempts.set(event.sender.id, attempts)
+    throw new Error('Invalid username or password')
+  }
+  loginAttempts.delete(event.sender.id)
+  authenticatedSenders.add(event.sender.id)
+  return { authenticated: true, username: user.username, role: user.role }
+})
+ipcMain.handle('auth:logout', event => {
+  authenticatedSenders.delete(event.sender.id)
+  return true
+})
+
 const STORAGE_KEYS = new Set([
   'redro-medix-patients', 'redro-medix-appointments', 'redro-medix-transactions',
   'redro-medix-documents', 'redro-medix-employees', 'redro-medix-clinic'
 ])
-ipcMain.handle('storage:get-all', () => Object.fromEntries(
+protectedHandle('storage:get-all', () => Object.fromEntries(
   database.prepare('SELECT key, value FROM app_kv').all()
     .filter(row => STORAGE_KEYS.has(row.key))
     .map(row => [row.key, JSON.parse(row.value)])
 ))
-ipcMain.handle('storage:set-many', (_event, entries) => {
+protectedHandle('storage:set-many', (_event, entries) => {
   if (!entries || typeof entries !== 'object' || Array.isArray(entries)) throw new Error('Invalid storage payload')
   const normalized = Object.entries(entries).map(([key, value]) => {
     if (!STORAGE_KEYS.has(key)) throw new Error('Unsupported storage key')
@@ -153,7 +218,7 @@ ipcMain.handle('storage:set-many', (_event, entries) => {
   save(normalized)
   return true
 })
-ipcMain.handle('storage:replace-all', (_event, entries) => {
+protectedHandle('storage:replace-all', (_event, entries) => {
   if (!entries || typeof entries !== 'object' || Array.isArray(entries)) throw new Error('Invalid storage payload')
   const allowedKeys = new Set([
     'redro-medix-patients', 'redro-medix-appointments', 'redro-medix-transactions',
@@ -175,20 +240,20 @@ ipcMain.handle('storage:replace-all', (_event, entries) => {
   replace(normalized)
   return true
 })
-ipcMain.handle('storage:remove', (_event, key) => {
+protectedHandle('storage:remove', (_event, key) => {
   if (typeof key !== 'string' || !/^redro-medix-[a-z-]+$/.test(key)) throw new Error('Invalid storage key')
   database.prepare('DELETE FROM app_kv WHERE key = ?').run(key)
   return true
 })
-ipcMain.handle('storage:clear', () => {
+protectedHandle('storage:clear', () => {
   database.prepare("DELETE FROM app_kv WHERE key LIKE 'redro-medix-%'").run()
   return true
 })
-ipcMain.handle('db:count', (_event, table) => {
+protectedHandle('db:count', (_event, table) => {
   assertTable(table)
   return database.prepare(`SELECT COUNT(*) AS count FROM "${table}"`).get().count
 })
-ipcMain.handle('db:all', (_event, table, order = 'id', direction = 'ASC') => {
+protectedHandle('db:all', (_event, table, order = 'id', direction = 'ASC') => {
   assertTable(table)
   const allowed = {
     patients: ['id','fullName','createdAt'], appointments: ['id','date','time'],
@@ -198,26 +263,26 @@ ipcMain.handle('db:all', (_event, table, order = 'id', direction = 'ASC') => {
   const dir = direction === 'DESC' ? 'DESC' : 'ASC'
   return database.prepare(`SELECT * FROM "${table}" ORDER BY "${order}" ${dir}`).all()
 })
-ipcMain.handle('db:add', (_event, table, record) => insertRecord(table, record))
-ipcMain.handle('db:bulk-add', (_event, table, records) => {
+protectedHandle('db:add', (_event, table, record) => insertRecord(table, record))
+protectedHandle('db:bulk-add', (_event, table, records) => {
   assertTable(table)
   if (!Array.isArray(records)) throw new Error('Expected an array')
   return database.transaction(items => items.map(record => insertRecord(table, record)))(records)
 })
-ipcMain.handle('db:clear', (_event, table) => {
+protectedHandle('db:clear', (_event, table) => {
   assertTable(table)
   database.prepare(`DELETE FROM "${table}"`).run()
   database.prepare("DELETE FROM sqlite_sequence WHERE name = ?").run(table)
   return true
 })
-ipcMain.handle('db:export-all', () => ({
+protectedHandle('db:export-all', () => ({
   app: 'REDRO Medix', version: 1, exportedAt: new Date().toISOString(),
   patients: database.prepare('SELECT * FROM patients').all(),
   appointments: database.prepare('SELECT * FROM appointments').all(),
   transactions: database.prepare('SELECT * FROM transactions').all(),
   documents: database.prepare('SELECT * FROM documents').all()
 }))
-ipcMain.handle('db:replace-all', (_event, payload) => {
+protectedHandle('db:replace-all', (_event, payload) => {
   if (!payload || payload.app !== 'REDRO Medix' || !Array.isArray(payload.patients)) throw new Error('Invalid backup')
   const collections = ['patients','appointments','transactions','documents']
   for (const table of collections) if (payload[table] !== undefined && !Array.isArray(payload[table])) throw new Error('Invalid collection')
