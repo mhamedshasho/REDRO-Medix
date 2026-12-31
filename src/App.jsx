@@ -17,7 +17,7 @@ const read = (key, fallback) => {
   catch { return fallback }
 }
 
-export default function App() {
+function MedixApp() {
   const [patients, setPatients] = useState(() => read('redro-medix-patients', initialPatients))
   const [appointments, setAppointments] = useState(() => read('redro-medix-appointments', []))
   const [transactions, setTransactions] = useState(() => read('redro-medix-transactions', []))
@@ -369,3 +369,53 @@ export default function App() {
 }
 function Stat({icon:Icon,label,value}){return <div className="stat"><span><Icon size={20}/></span><small>{label}</small><b>{value}</b></div>}
 function Empty({children}){return <p className="empty">{children}</p>}
+
+
+export default function App() {
+  const [auth, setAuth] = useState({ loading: true, configured: false, authenticated: false, username: '' })
+  const [username, setUsername] = useState('')
+  const [password, setPassword] = useState('')
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  useEffect(() => {
+    if (!window.medixDB) {
+      setAuth({ loading: false, configured: false, authenticated: true, username: 'Browser mode' })
+      return
+    }
+    window.medixDB.authStatus()
+      .then(status => setAuth({ loading: false, ...status }))
+      .catch(() => setAuth({ loading: false, configured: false, authenticated: false, username: '' }))
+  }, [])
+  const submit = async event => {
+    event.preventDefault()
+    setBusy(true); setError('')
+    try {
+      const result = auth.configured
+        ? await window.medixDB.authLogin({ username, password })
+        : await window.medixDB.authSetup({ username, password })
+      setAuth({ loading: false, configured: true, ...result })
+      setPassword('')
+    } catch (err) {
+      setError(err?.message || 'تعذّر إكمال تسجيل الدخول')
+    } finally { setBusy(false) }
+  }
+  if (auth.loading) return <div style={{minHeight:'100vh',display:'grid',placeItems:'center',background:'#f5f5f7',fontFamily:'Cairo, sans-serif'}}>جارٍ التحقق من جلسة الدخول…</div>
+  if (!auth.authenticated) return <main dir="rtl" style={{minHeight:'100vh',display:'grid',placeItems:'center',padding:24,background:'#f5f5f7',fontFamily:'Cairo, sans-serif'}}>
+    <form onSubmit={submit} style={{width:'min(100%,420px)',boxSizing:'border-box',background:'#fff',padding:32,border:'1px solid #e5e7eb',borderRadius:20,boxShadow:'0 20px 60px #11111110'}}>
+      <img src="/medix-logo.svg" alt="REDRO Medix" style={{width:64,height:64,objectFit:'contain',marginBottom:18}}/>
+      <div style={{fontSize:12,fontWeight:700,letterSpacing:1,color:'#b42332'}}>REDRO MEDIX · LOCAL DESKTOP</div>
+      <h1 style={{fontSize:26,margin:'8px 0'}}>{auth.configured ? 'تسجيل الدخول' : 'إنشاء حساب المالك'}</h1>
+      <p style={{color:'#667085',fontSize:14,lineHeight:1.8}}>{auth.configured ? 'أدخل بيانات الحساب المحلي لفتح بيانات العيادة.' : 'أنشئ حساب المالك الأول. كلمة المرور يجب أن تتكون من 12 محرفاً على الأقل.'}</p>
+      <label style={{display:'block',fontSize:13,fontWeight:700,marginTop:22}}>اسم المستخدم
+        <input value={username} onChange={e=>setUsername(e.target.value)} autoComplete="username" required minLength={3} maxLength={32} pattern="[A-Za-z0-9_.-]+" style={{display:'block',width:'100%',boxSizing:'border-box',padding:13,marginTop:8,border:'1px solid #d0d5dd',borderRadius:10,fontSize:16}}/>
+      </label>
+      <label style={{display:'block',fontSize:13,fontWeight:700,marginTop:16}}>كلمة المرور
+        <input type="password" value={password} onChange={e=>setPassword(e.target.value)} autoComplete={auth.configured?'current-password':'new-password'} required minLength={auth.configured?1:12} maxLength={128} style={{display:'block',width:'100%',boxSizing:'border-box',padding:13,marginTop:8,border:'1px solid #d0d5dd',borderRadius:10,fontSize:16}}/>
+      </label>
+      {error && <p role="alert" style={{color:'#b42332',fontSize:13}}>{error}</p>}
+      <button disabled={busy} type="submit" style={{width:'100%',marginTop:22,padding:14,border:0,borderRadius:11,background:'#b42332',color:'#fff',fontSize:15,fontWeight:700,cursor:'pointer'}}>{busy?'جارٍ التحقق…':auth.configured?'دخول آمن':'إنشاء حساب المالك'}</button>
+      <p style={{fontSize:11,color:'#98a2b3',lineHeight:1.7,marginTop:18}}>الحساب محلي على هذا الجهاز. استخدم كلمة مرور فريدة واحفظها في مكان آمن.</p>
+    </form>
+  </main>
+  return <MedixApp />
+}
