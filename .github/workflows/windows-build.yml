@@ -1,0 +1,54 @@
+name: Build REDRO Medix for Windows
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "package.json"
+      - "electron/**"
+      - "src/**"
+      - "index.html"
+      - "vite.config.js"
+      - ".github/workflows/windows-build.yml"
+  push_tags:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Install dependencies and rebuild native modules
+        run: npm install --no-audit --no-fund
+
+      - name: Validate Electron source
+        run: |
+          node --check electron/main.cjs
+          node --check electron/preload.cjs
+
+      - name: Build Windows installer
+        run: npm run dist
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+
+      - name: Upload Windows installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: REDRO-Medix-Windows-Installer
+          path: release/*.exe
+          if-no-files-found: error
+          retention-days: 14
