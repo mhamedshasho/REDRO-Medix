@@ -368,13 +368,16 @@ ipcMain.handle('auth:change-password', (event, credentials) => {
   const newPassword = String(credentials?.newPassword || '')
   if (currentPassword.length > 128 || newPassword.length < 12 || newPassword.length > 128) throw new Error('New password must be at least 12 characters')
   const session = authenticatedSenders.get(event.sender.id)
-  if (session.role !== 'owner') throw new Error('Only the owner can change this account password')
-  const user = database.prepare('SELECT id, password_hash, password_salt FROM local_users WHERE id = ?').get(session.userId)
-  if (!user) throw new Error('Local owner account not found')
+  const user = session.role === 'owner'
+    ? database.prepare('SELECT id, password_hash, password_salt FROM local_users WHERE id = ?').get(session.userId)
+    : database.prepare('SELECT id, password_hash, password_salt FROM employee_accounts WHERE id = ? AND active = 1').get(session.userId)
+  if (!user) throw new Error('Local account not found or disabled')
   if (!verifyPassword(currentPassword, user.password_hash, user.password_salt)) throw new Error('Current password is incorrect')
   const nextCredentials = hashPassword(newPassword)
-  database.prepare('UPDATE local_users SET password_hash = ?, password_salt = ? WHERE id = ?')
+  const table = session.role === 'owner' ? 'local_users' : 'employee_accounts'
+  database.prepare('UPDATE ' + table + ' SET password_hash = ?, password_salt = ? WHERE id = ?')
     .run(nextCredentials.hash, nextCredentials.salt, user.id)
+  recordAudit('update', 'account_password', user.id, 'تغيير كلمة مرور الحساب')
   return true
 })
 
