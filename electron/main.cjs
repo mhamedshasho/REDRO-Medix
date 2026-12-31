@@ -189,8 +189,9 @@ ipcMain.handle('auth:login', (event, credentials) => {
   const attempts = loginAttempts.get(event.sender.id) || { count: 0, resetAt: now + 15 * 60 * 1000 }
   if (now > attempts.resetAt) { attempts.count = 0; attempts.resetAt = now + 15 * 60 * 1000 }
   if (attempts.count >= 5) throw new Error('Too many attempts. Restart the app after 15 minutes.')
-  const username = String(credentials?.username || '').trim().slice(0, 32)
-  const password = String(credentials?.password || '').slice(0, 128)
+  const username = String(credentials?.username || '').trim()
+  const password = String(credentials?.password || '')
+  if (username.length > 32 || password.length > 128) throw new Error('Invalid username or password')
   const user = database.prepare('SELECT id, username, password_hash, password_salt, role FROM local_users WHERE username = ? COLLATE NOCASE').get(username)
   const salt = user ? Buffer.from(user.password_salt, 'hex') : Buffer.alloc(16)
   const expected = user ? Buffer.from(user.password_hash, 'hex') : Buffer.alloc(64)
@@ -213,9 +214,9 @@ ipcMain.handle('auth:logout', event => {
 ipcMain.handle('auth:change-password', (event, credentials) => {
   assertTrustedFrame(event)
   if (!authenticatedSenders.has(event.sender.id)) throw new Error('Authentication required')
-  const currentPassword = String(credentials?.currentPassword || '').slice(0, 128)
-  const newPassword = String(credentials?.newPassword || '').slice(0, 128)
-  if (newPassword.length < 12 || newPassword.length > 128) throw new Error('New password must be at least 12 characters')
+  const currentPassword = String(credentials?.currentPassword || '')
+  const newPassword = String(credentials?.newPassword || '')
+  if (currentPassword.length > 128 || newPassword.length < 12 || newPassword.length > 128) throw new Error('New password must be at least 12 characters')
   const user = database.prepare('SELECT id, password_hash, password_salt FROM local_users ORDER BY id LIMIT 1').get()
   if (!user) throw new Error('Local owner account not found')
   const salt = Buffer.from(user.password_salt, 'hex')
