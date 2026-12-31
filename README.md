@@ -1,41 +1,63 @@
-# REDRO Medix — Offline Foundation
+# REDRO Medix
 
-Arabic-first, offline-first clinic management desktop application.
+واجهة عربية لإدارة أعمال العيادات، مبنية باستخدام React وVite، مع نشر نسخة الويب عبر GitHub Pages.
 
-## Source package
-Download `REDRO-Medix-Offline-Foundation-v2.zip` from this repository and extract it. The archive contains the complete initial source tree, including the React/Vite UI, Electron desktop shell, SQLite bridge, and README.
+## النسخة المنشورة
 
-## Current scope
-- Local-first patient records, appointments, and financial transactions.
-- SQLite storage in Electron; IndexedDB fallback for browser development.
-- Local JSON backup and restore.
-- Arabic RTL responsive interface.
+- الموقع: https://mhamedshasho.github.io/REDRO-Medix/
+- المستودع: https://github.com/mhamedshasho/REDRO-Medix
+- النشر التلقائي: GitHub Actions عند كل تحديث على فرع `main`.
 
-## Development
-Requires Node.js 20+ and npm. Extract the source archive, then run:
+## الحالة التقنية الحالية
+
+### نسخة الويب
+
+الواجهة الحالية تحفظ البيانات باستخدام `localStorage` في المتصفح وعلى الجهاز نفسه. لا يوجد خادم خلفي أو مزامنة بين الأجهزة أو نظام تسجيل دخول فعّال.
+
+تتضمن الواجهة حالياً:
+- لوحة رئيسية وملفات مرضى.
+- إدارة المواعيد وحالاتها.
+- سجل الإيرادات والمصروفات والفواتير.
+- مستندات محلية مرتبطة بملفات المرضى.
+- دليل الموظفين.
+- إعدادات العيادة.
+- تصدير واستيراد نسخة احتياطية بصيغة JSON، وتصدير تقارير CSV والطباعة.
+
+### تطبيق Electron
+
+توجد ملفات تأسيسية لـ Electron وSQLite داخل مجلد `electron/`، لكن واجهة React الحالية **لم تُربط بعد** بواجهة SQLite الموجودة في preload. لذلك لا تعتبر قاعدة SQLite مخزناً فعلياً لبيانات الواجهة في هذه المرحلة.
+
+## التشغيل المحلي
+
+يتطلب Node.js 20 أو أحدث وnpm.
 
 ```bash
 npm install
 npm run dev
 ```
 
-For Electron development:
+لبناء ملفات الويب:
+
+```bash
+npm run build
+```
+
+لتشغيل غلاف Electron أثناء التطوير:
 
 ```bash
 npm run electron:dev
 ```
 
-Build a Windows installer with:
+## قبل الاستخدام الفعلي
 
-```bash
-npm run dist
-```
+هذه نسخة تطويرية وليست نظاماً طبياً جاهزاً للاستخدام الإنتاجي. لا تُدخل بيانات مرضى حقيقية أو معلومات صحية حساسة. التخزين المحلي الحالي لا يوفر مصادقة أو صلاحيات مستخدمين أو تشفيراً للبيانات أو نسخاً احتياطية محمية.
 
-> Foundation stage only: not a production medical release. Patient document management, full roles/permissions, PDF reports, audit logging, backup encryption, and security/privacy review remain necessary. Do not store real patient data in this foundation build.
+## خارطة الطريق
 
-## Roadmap
-1. Complete and validate offline workflows.
-2. Add secure authentication and role-based access.
-3. Add the connected edition with backend synchronization, keeping offline mode available.
+1. ربط واجهة React بمخزن SQLite في تطبيق Electron، مع ترحيل بيانات المتصفح بشكل آمن وواضح.
+2. استكمال التحقق من صحة البيانات ومعالجة أخطاء التخزين والاستيراد والتصدير.
+3. إضافة أدوار وصلاحيات ومصادقة مناسبة قبل أي استخدام متعدد المستخدمين.
+4. إجراء مراجعة أمنية وخصوصية واختبارات شاملة قبل إصدار إنتاجي.
+5. دراسة نسخة متصلة اختيارية مع إبقاء وضع العمل المحلي متاحاً.
 
-Never embed privileged backend secrets in the Electron renderer or distributable.
+لا تضع مفاتيح أو أسرار خادم مميزة داخل واجهة Electron أو ملفات التوزيع.
