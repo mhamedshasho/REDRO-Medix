@@ -116,6 +116,18 @@ function MedixApp() {
   const [financeSearch, setFinanceSearch] = useState('')
   const [settingsSearch, setSettingsSearch] = useState('')
   const [settingsTab, setSettingsTab] = useState('general')
+  const [auditLogs, setAuditLogs] = useState([])
+  const [auditLoading, setAuditLoading] = useState(false)
+  useEffect(() => {
+    if (settingsTab !== 'audit' || !window.medixDB) return
+    let active = true
+    setAuditLoading(true)
+    window.medixDB.audit(100).then(rows => { if (active) setAuditLogs(Array.isArray(rows) ? rows : []) }).catch(error => {
+      console.error('REDRO Medix audit load failed:', error)
+      if (active) setAuditLogs([])
+    }).finally(() => { if (active) setAuditLoading(false) })
+    return () => { active = false }
+  }, [settingsTab])
   const [settingsSection, setSettingsSection] = useState('profile')
   const save = (key, value, setter) => {
     localStorage.setItem(key, JSON.stringify(value))
@@ -318,7 +330,7 @@ function MedixApp() {
       </div></div>}
       {settingsTab==='notifications'&&<div className="settings-cards">{[['تذكيرات المواعيد','إعدادات عرض تذكيرات المواعيد','مفعّل'],['تنبيهات المبالغ المتبقية','إظهار تنبيه عند وجود رصيد مستحق','متاح محلياً'],['تنبيهات النسخ الاحتياطي','تذكير بتصدير نسخة احتياطية','يدوي']].filter(x=>(x[0]+' '+x[1]).includes(settingsSearch)).map(([title,desc,status])=><div className="settings-card"><div><h3>{title}</h3><p>{desc}</p><span className="status-pill neutral">{status}</span></div><button className="table-action" type="button" onClick={()=>notify('تم حفظ تفضيل العرض محلياً')}>حفظ</button></div>)}</div>}
       {settingsTab==='integrations'&&<div className="settings-cards">{[['الخادم','لا يوجد خادم متصل حالياً.'],['التخزين السحابي','البيانات محفوظة في المتصفح فقط.'],['واجهات API','التكاملات غير مفعّلة في هذه النسخة.']].filter(x=>(x[0]+' '+x[1]).includes(settingsSearch)).map(([title,desc])=><div className="settings-card"><div><h3>{title}</h3><p>{desc}</p><span className="status-pill neutral">غير متصل</span></div><button className="table-action" type="button" disabled>غير متاح</button></div>)}</div>}
-      {settingsTab==='audit'&&<div className="settings-panel"><div className="settings-section-head"><h3>سجل النشاط</h3><p>لا يتوفر سجل تدقيق مركزي في التخزين المحلي الحالي.</p></div><div className="settings-empty"><FileText size={24}/><b>لا توجد أحداث تدقيق</b><span>يتطلب سجل التدقيق الدائم قاعدة بيانات ومصادقة.</span></div></div>}
+      {settingsTab==='audit'&&<div className="settings-panel"><div className="settings-section-head"><h3>سجل النشاط</h3><p>آخر 100 عملية تغيير أو استيراد أو تصدير مسجلة محلياً على هذا الجهاز.</p></div>{auditLoading?<div className="settings-empty">جارٍ تحميل سجل النشاط…</div>:auditLogs.length===0?<div className="settings-empty"><FileText size={24}/><b>لا توجد أحداث مسجلة بعد</b><span>ستظهر هنا عمليات تعديل البيانات والنسخ الاحتياطي.</span></div>:<div className="audit-list">{auditLogs.map(item=><article className="audit-row" key={item.id}><div className="audit-mark"><FileText size={16}/></div><div className="audit-copy"><b>{item.summary}</b><span>{item.entity} · {item.action}{item.entityId ? ' · #' + item.entityId : ''}</span></div><time>{new Date(item.createdAt).toLocaleString('ar-SY')}</time></article>)}</div>}</div>}
       <div className="settings-mobile-signout"><button type="button" onClick={()=>{setTab('overview');notify('تمت العودة إلى الرئيسية')}}>العودة إلى الرئيسية</button></div>
       <div className="settings-local-backup"><div><h3>النسخ الاحتياطي المحلي</h3><p>صدّر بياناتك أو استعد نسخة محفوظة سابقاً.</p></div><button className="primary" onClick={exportData}>تصدير JSON</button><label className="table-action backup-import">استيراد نسخة<input type="file" accept=".json,application/json" onChange={importData}/></label></div>
     </section>}
