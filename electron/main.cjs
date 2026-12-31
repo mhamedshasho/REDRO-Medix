@@ -192,6 +192,23 @@ ipcMain.handle('auth:logout', event => {
   authenticatedSenders.delete(event.sender.id)
   return true
 })
+ipcMain.handle('auth:change-password', (event, credentials) => {
+  if (!authenticatedSenders.has(event.sender.id)) throw new Error('Authentication required')
+  const currentPassword = String(credentials?.currentPassword || '')
+  const newPassword = String(credentials?.newPassword || '')
+  if (newPassword.length < 12 || newPassword.length > 128) throw new Error('New password must be at least 12 characters')
+  const user = database.prepare('SELECT id, password_hash, password_salt FROM local_users ORDER BY id LIMIT 1').get()
+  if (!user) throw new Error('Local owner account not found')
+  const salt = Buffer.from(user.password_salt, 'hex')
+  const expected = Buffer.from(user.password_hash, 'hex')
+  const actual = crypto.scryptSync(currentPassword, salt, 64)
+  if (expected.length !== actual.length || !crypto.timingSafeEqual(expected, actual)) throw new Error('Current password is incorrect')
+  const nextSalt = crypto.randomBytes(16)
+  const nextHash = crypto.scryptSync(newPassword, nextSalt, 64)
+  database.prepare('UPDATE local_users SET password_hash = ?, password_salt = ? WHERE id = ?')
+    .run(nextHash.toString('hex'), nextSalt.toString('hex'), user.id)
+  return true
+})
 
 const STORAGE_KEYS = new Set([
   'redro-medix-patients', 'redro-medix-appointments', 'redro-medix-transactions',
