@@ -426,3 +426,13 @@ html{overflow-x:clip;scroll-behavior:smooth}body{overflow-x:clip}.shell{min-heig
   color: #747480;
   font-size: 13px;
 }
+
+
+.audit-list{display:grid;gap:0;margin-top:14px}
+.audit-row{display:grid;grid-template-columns:38px minmax(0,1fr) auto;align-items:center;gap:12px;padding:14px 2px;border-bottom:1px solid #eaecf0}
+.audit-mark{width:36px;height:36px;display:grid;place-items:center;border:1px solid #eaecf0;border-radius:11px;color:#b42332;background:#fff}
+.audit-copy{display:grid;gap:4px;min-width:0}
+.audit-copy b{font-size:13px;color:#20242c;font-weight:700}
+.audit-copy span{font-size:11px;color:#667085}
+.audit-row time{font-size:11px;color:#667085;white-space:nowrap}
+@media(max-width:640px){.audit-row{grid-template-columns:34px minmax(0,1fr);gap:9px}.audit-row time{grid-column:2;white-space:normal}.audit-copy b{line-height:1.6}}
