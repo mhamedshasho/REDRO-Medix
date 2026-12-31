@@ -128,17 +128,29 @@ function runDatabaseSmokeTest() {
   }
 }
 
-ipcMain.handle('storage:get-all', () => Object.fromEntries(database.prepare('SELECT key, value FROM app_kv').all().map(row => [row.key, JSON.parse(row.value)])))
+const STORAGE_KEYS = new Set([
+  'redro-medix-patients', 'redro-medix-appointments', 'redro-medix-transactions',
+  'redro-medix-documents', 'redro-medix-employees', 'redro-medix-clinic'
+])
+ipcMain.handle('storage:get-all', () => Object.fromEntries(
+  database.prepare('SELECT key, value FROM app_kv').all()
+    .filter(row => STORAGE_KEYS.has(row.key))
+    .map(row => [row.key, JSON.parse(row.value)])
+))
 ipcMain.handle('storage:set-many', (_event, entries) => {
   if (!entries || typeof entries !== 'object' || Array.isArray(entries)) throw new Error('Invalid storage payload')
+  const normalized = Object.entries(entries).map(([key, value]) => {
+    if (!STORAGE_KEYS.has(key)) throw new Error('Unsupported storage key')
+    const serialized = JSON.stringify(value)
+    if (serialized === undefined) throw new Error('Invalid storage value')
+    return [key, serialized]
+  })
   const write = database.prepare('INSERT INTO app_kv(key, value, updatedAt) VALUES(?, ?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value, updatedAt=excluded.updatedAt')
   const save = database.transaction(items => {
-    for (const [key, value] of Object.entries(items)) {
-      if (!/^redro-medix-[a-z-]+$/.test(key)) continue
-      write.run(key, JSON.stringify(value), new Date().toISOString())
-    }
+    const now = new Date().toISOString()
+    for (const [key, value] of items) write.run(key, value, now)
   })
-  save(entries)
+  save(normalized)
   return true
 })
 ipcMain.handle('storage:replace-all', (_event, entries) => {
