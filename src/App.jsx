@@ -31,7 +31,14 @@ async function encryptBackup(payload, password) {
   const key = await deriveBackupKey(password, salt)
   const plaintext = new TextEncoder().encode(JSON.stringify(payload))
   const ciphertext = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, plaintext)
-  const toBase64 = bytes => btoa(String.fromCharCode(...bytes))
+  const toBase64 = bytes => {
+    let binary = ''
+    const chunkSize = 0x8000
+    for (let offset = 0; offset < bytes.length; offset += chunkSize) {
+      binary += String.fromCharCode(...bytes.subarray(offset, offset + chunkSize))
+    }
+    return btoa(binary)
+  }
   return {
     format: BACKUP_FORMAT,
     version: 1,
@@ -316,7 +323,7 @@ function MedixApp({ role = 'owner' }) {
   }
   const exportData = async () => {
     try {
-      if (!crypto?.subtle) throw new Error('التشفير غير متاح في هذا الجهاز')
+      if (!window.crypto?.subtle) throw new Error('التشفير غير متاح في هذا الجهاز')
       const backupPassword = window.prompt('أنشئ كلمة مرور للنسخة الاحتياطية (12 محرفاً على الأقل):')
       if (backupPassword === null) return
       if (backupPassword.length < 12) { notify('كلمة مرور النسخة يجب أن تتكون من 12 محرفاً على الأقل'); return }
