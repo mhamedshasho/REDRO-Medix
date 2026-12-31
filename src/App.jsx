@@ -44,7 +44,7 @@ async function encryptBackup(payload, password) {
   }
 }
 async function decryptBackup(envelope, password) {
-  if (!envelope || envelope.format !== BACKUP_FORMAT || envelope.version !== 1 || envelope.cipher !== 'AES-256-GCM' || envelope.kdf !== 'PBKDF2-SHA-256' || envelope.iterations !== BACKUP_ITERATIONS) throw new Error('نسخة احتياطية مشفرة غير مدعومة')
+  if (!envelope || envelope.format !== BACKUP_FORMAT || envelope.version !== 1 || envelope.cipher !== 'AES-256-GCM' || envelope.kdf !== 'PBKDF2-SHA-256' || envelope.iterations !== BACKUP_ITERATIONS || typeof envelope.salt !== 'string' || typeof envelope.iv !== 'string' || typeof envelope.ciphertext !== 'string' || envelope.ciphertext.length > 140 * 1024 * 1024) throw new Error('نسخة احتياطية مشفرة غير مدعومة')
   const fromBase64 = value => Uint8Array.from(atob(value), character => character.charCodeAt(0))
   const key = await deriveBackupKey(password, fromBase64(envelope.salt))
   const plaintext = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: fromBase64(envelope.iv) }, key, fromBase64(envelope.ciphertext))
@@ -270,6 +270,7 @@ function MedixApp({ role = 'owner' }) {
     const file = event.target.files?.[0]
     event.target.value = ''
     if (!file) return
+    if (file.size > 100 * 1024 * 1024) { notify('حجم النسخة الاحتياطية يتجاوز الحد المسموح (100 ميغابايت)'); return }
     const reader = new FileReader()
     reader.onload = async () => {
       try {
