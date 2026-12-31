@@ -81,6 +81,7 @@ function initDatabase() {
   CREATE TABLE IF NOT EXISTS audit_logs (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     user_id INTEGER,
+    actor_username TEXT NOT NULL DEFAULT '',
     action TEXT NOT NULL,
     entity TEXT NOT NULL,
     entity_id TEXT DEFAULT '',
@@ -88,6 +89,8 @@ function initDatabase() {
     created_at TEXT NOT NULL,
     FOREIGN KEY(user_id) REFERENCES local_users(id) ON DELETE SET NULL
   )`)
+  const auditColumns = database.pragma('table_info(audit_logs)')
+  if (!auditColumns.some(column => column.name === 'actor_username')) database.exec("ALTER TABLE audit_logs ADD COLUMN actor_username TEXT NOT NULL DEFAULT ''")
   const applied = database.prepare('SELECT version FROM schema_migrations WHERE version = 1').get()
   if (!applied) {
     const migrate = database.transaction(() => {
@@ -114,10 +117,11 @@ function verifyPassword(password, storedHash, storedSalt) {
   return expected.length === actual.length && crypto.timingSafeEqual(expected, actual)
 }
 
-function recordAudit(action, entity, entityId = '', summary = '', actorId = null) {
-  const user = actorId ? { id: actorId } : database.prepare('SELECT id FROM local_users ORDER BY id LIMIT 1').get()
-  database.prepare('INSERT INTO audit_logs(user_id, action, entity, entity_id, summary, created_at) VALUES(?, ?, ?, ?, ?, ?)')
-    .run(user?.id ?? null, action, entity, String(entityId ?? ''), String(summary).slice(0, 240), new Date().toISOString())
+function recordAudit(action, entity, entityId = '', summary = '', actor = null) {
+  const owner = actor?.role === 'owner' ? { id: actor.userId } : database.prepare('SELECT id FROM local_users ORDER BY id LIMIT 1').get()
+  const actorName = actor?.username || 'system'
+  database.prepare('INSERT INTO audit_logs(user_id, actor_username, action, entity, entity_id, summary, created_at) VALUES(?, ?, ?, ?, ?, ?, ?)')
+    .run(owner?.id ?? null, actorName, action, entity, String(entityId ?? ''), String(summary).slice(0, 240), new Date().toISOString())
 }
 
 const ROLE_PERMISSIONS = {
@@ -347,7 +351,7 @@ ipcMain.handle('team:create', (event, input) => {
   const credentialsHash = hashPassword(password)
   const result = database.prepare('INSERT INTO employee_accounts(employee_id, username, password_hash, password_salt, role, active, created_at) VALUES(?, ?, ?, ?, ?, 1, ?)')
     .run(employeeId, username, credentialsHash.hash, credentialsHash.salt, role, new Date().toISOString())
-  recordAudit('create', 'employee_account', result.lastInsertRowid, 'إنشاء حساب دخول لموظف', session.userId)
+  recordAudit('create', 'employee_account', result.lastInsertRowid, 'إنشاء حساب دخول لموظف', session)
   return { id: Number(result.lastInsertRowid), employeeId, username, role, active: 1 }
 })
 ipcMain.handle('team:set-active', (event, accountId, active) => {
@@ -525,7 +529,7 @@ protectedHandle('db:replace-all', (_event, session, payload) => {
 protectedHandle('db:audit', (_event, session, limit = 100) => {
   assertOwner(session)
   const safeLimit = Math.max(1, Math.min(200, Number.isInteger(limit) ? limit : 100))
-  return database.prepare('SELECT id, action, entity, entity_id AS entityId, summary, created_at AS createdAt FROM audit_logs ORDER BY id DESC LIMIT ?').all(safeLimit)
+  return database.prepare('SELECT id, actor_username AS actorUsername, action, entity, entity_id AS entityId, summary, created_at AS createdAt FROM audit_logs ORDER BY id DESC LIMIT ?').all(safeLimit)
 })
 
 function createWindow() {
