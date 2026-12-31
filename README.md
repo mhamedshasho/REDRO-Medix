@@ -7,6 +7,7 @@
 - نسخة الويب: https://mhamedshasho.github.io/REDRO-Medix/
 - المستودع: https://github.com/mhamedshasho/REDRO-Medix
 - بناء Windows: https://github.com/mhamedshasho/REDRO-Medix/actions
+- [دليل تجهيز Supabase Self-Hosted على Windows](docs/SUPABASE-SELF-HOSTING-WINDOWS.md)
 
 ## الحالة الحالية
 
