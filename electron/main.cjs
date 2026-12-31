@@ -66,6 +66,16 @@ function initDatabase() {
     password_salt TEXT NOT NULL,
     role TEXT NOT NULL CHECK(role IN ('owner')),
     created_at TEXT NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS audit_logs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER,
+    action TEXT NOT NULL,
+    entity TEXT NOT NULL,
+    entity_id TEXT DEFAULT '',
+    summary TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    FOREIGN KEY(user_id) REFERENCES local_users(id) ON DELETE SET NULL
   )`)
   const applied = database.prepare('SELECT version FROM schema_migrations WHERE version = 1').get()
   if (!applied) {
@@ -77,6 +87,12 @@ function initDatabase() {
   } else {
     Object.values(TABLE_SQL).forEach(sql => database.exec(sql))
   }
+}
+
+function recordAudit(action, entity, entityId = '', summary = '') {
+  const user = database.prepare('SELECT id FROM local_users ORDER BY id LIMIT 1').get()
+  database.prepare('INSERT INTO audit_logs(user_id, action, entity, entity_id, summary, created_at) VALUES(?, ?, ?, ?, ?, ?)')
+    .run(user?.id ?? null, action, entity, String(entityId ?? ''), String(summary).slice(0, 240), new Date().toISOString())
 }
 
 function assertTable(table) {
@@ -253,6 +269,7 @@ protectedHandle('storage:set-many', (_event, entries) => {
     for (const [key, value] of items) write.run(key, value, now)
   })
   save(normalized)
+  recordAudit('update', 'settings', '', 'تحديث إعدادات التخزين المحلي')
   return true
 })
 protectedHandle('storage:replace-all', (_event, entries) => {
@@ -275,15 +292,18 @@ protectedHandle('storage:replace-all', (_event, entries) => {
     for (const [key, value] of items) write.run(key, value, now)
   })
   replace(normalized)
+  recordAudit('restore', 'settings', '', 'استبدال إعدادات التطبيق')
   return true
 })
 protectedHandle('storage:remove', (_event, key) => {
   if (typeof key !== 'string' || !/^redro-medix-[a-z-]+$/.test(key)) throw new Error('Invalid storage key')
   database.prepare('DELETE FROM app_kv WHERE key = ?').run(key)
+  recordAudit('delete', 'settings', key, 'حذف إعداد محلي')
   return true
 })
 protectedHandle('storage:clear', () => {
   database.prepare("DELETE FROM app_kv WHERE key LIKE 'redro-medix-%'").run()
+  recordAudit('delete', 'settings', '', 'مسح إعدادات التطبيق')
   return true
 })
 protectedHandle('db:count', (_event, table) => {
@@ -300,25 +320,35 @@ protectedHandle('db:all', (_event, table, order = 'id', direction = 'ASC') => {
   const dir = direction === 'DESC' ? 'DESC' : 'ASC'
   return database.prepare(`SELECT * FROM "${table}" ORDER BY "${order}" ${dir}`).all()
 })
-protectedHandle('db:add', (_event, table, record) => insertRecord(table, record))
+protectedHandle('db:add', (_event, table, record) => {
+  const saved = insertRecord(table, record)
+  recordAudit('create', table, saved.id, 'إضافة سجل جديد')
+  return saved
+})
 protectedHandle('db:bulk-add', (_event, table, records) => {
   assertTable(table)
   if (!Array.isArray(records)) throw new Error('Expected an array')
-  return database.transaction(items => items.map(record => insertRecord(table, record)))(records)
+  const saved = database.transaction(items => items.map(record => insertRecord(table, record)))(records)
+  recordAudit('create', table, '', `إضافة ${saved.length} سجل`)
+  return saved
 })
 protectedHandle('db:clear', (_event, table) => {
   assertTable(table)
   database.prepare(`DELETE FROM "${table}"`).run()
   database.prepare("DELETE FROM sqlite_sequence WHERE name = ?").run(table)
+  recordAudit('delete', table, '', 'مسح جميع السجلات')
   return true
 })
-protectedHandle('db:export-all', () => ({
+protectedHandle('db:export-all', () => {
+  recordAudit('export', 'backup', '', 'تصدير نسخة احتياطية')
+  return ({
   app: 'REDRO Medix', version: 1, exportedAt: new Date().toISOString(),
   patients: database.prepare('SELECT * FROM patients').all(),
   appointments: database.prepare('SELECT * FROM appointments').all(),
   transactions: database.prepare('SELECT * FROM transactions').all(),
   documents: database.prepare('SELECT * FROM documents').all()
-}))
+  })
+})
 protectedHandle('db:replace-all', (_event, payload) => {
   if (!payload || payload.app !== 'REDRO Medix' || !Array.isArray(payload.patients)) throw new Error('Invalid backup')
   const collections = ['patients','appointments','transactions','documents']
@@ -339,7 +369,13 @@ protectedHandle('db:replace-all', (_event, payload) => {
     }
   })
   replace()
+  recordAudit('restore', 'backup', '', 'استعادة نسخة احتياطية')
   return true
+})
+
+protectedHandle('db:audit', (_event, limit = 100) => {
+  const safeLimit = Math.max(1, Math.min(200, Number.isInteger(limit) ? limit : 100))
+  return database.prepare('SELECT id, action, entity, entity_id AS entityId, summary, created_at AS createdAt FROM audit_logs ORDER BY id DESC LIMIT ?').all(safeLimit)
 })
 
 function createWindow() {
